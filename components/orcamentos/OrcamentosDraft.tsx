@@ -13,6 +13,7 @@ import {
 import Card from "@/components/ui/Card";
 import { DropdownSelect } from "@/components/ui/DropdownSelect";
 import { Modal } from "@/components/ui/Modal";
+import { formatSystemUserName } from "@/lib/users/formatSystemUserName";
 import { budgetModels, budgetSchema, budgetTotals, budgetUnits, currency, patientFilters, type BudgetPatient } from "@/lib/orcamentos/budget";
 
 type Procedure = {
@@ -46,7 +47,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     const [unit, setUnit] = useState(lockedUnit || "");
     const [issueDate, setIssueDate] = useState(today);
     const [validUntil, setValidUntil] = useState("");
-    const [responsible, setResponsible] = useState(defaultResponsible);
+    const responsible = formatSystemUserName(defaultResponsible);
     const [paymentMethod, setPaymentMethod] = useState("");
     const [installments, setInstallments] = useState("");
     const [notes, setNotes] = useState("");
@@ -136,7 +137,6 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         setUnit(lockedUnit || "");
         setIssueDate(today());
         setValidUntil("");
-        setResponsible(defaultResponsible);
         setPaymentMethod("");
         setInstallments("");
         setNotes("");
@@ -261,13 +261,9 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                         widthClassName="w-full"
                                     />
                                 </div>
-                                <div>
+                                <div className="sm:col-span-2">
                                     <label htmlFor="orcamentos-unidade" className={labelClass}>Unidade</label>
                                     <DropdownSelect value={unit} onChange={setUnit} options={budgetUnits.filter((option) => !lockedUnit || option.value === lockedUnit)} placeholder="Selecionar unidade" disabled={!!busy || lockedUnit !== null} widthClassName="w-full" />
-                                </div>
-                                <div>
-                                    <label className={labelClass}>Código externo do orçamento</label>
-                                    <input className={fieldClass + " bg-slate-50 text-slate-500"} readOnly value={code || "—"} aria-label="Código externo do orçamento" />
                                 </div>
                                 <div>
                                     <label htmlFor="orcamentos-data" className={labelClass}>Data de emissão</label>
@@ -279,7 +275,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label htmlFor="orcamentos-responsavel" className={labelClass}>Responsável pela emissão</label>
-                                    <input id="orcamentos-responsavel" className={fieldClass} placeholder="Nome do colaborador" disabled={!!busy} value={responsible} onChange={(event) => setResponsible(event.target.value)} />
+                                    <input id="orcamentos-responsavel" className={fieldClass} readOnly value={responsible} />
                                 </div>
                             </div>
                         </Card>
