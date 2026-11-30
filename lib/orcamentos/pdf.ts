@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import { budgetUnits, brazilianDate, getBudgetModel, type Budget, type BudgetPatient } from "./budget";
+import { budgetUnits, brazilianDate, getBudgetModel, getBudgetCommercialTerms, type Budget, type BudgetPatient } from "./budget";
 
 // Original Replit field mapping. The exact original PDF is stored in binary parts
 // solely to stay within the repository connector upload size limit.
@@ -42,6 +42,65 @@ function drawFitted(page: PDFPage, font: PDFFont, value: string, field: { x: num
     page.drawText(display, { x: field.x, y: field.y, size, font, color: rgb(1, 1, 1) });
 }
 
+// Keep the official six pages intact; negotiated terms are explicitly identified
+// on the cover and on a supplementary page, rather than silently contradicting
+// the standard payment text printed in the artwork.
+function appendCommercialTerms(doc: PDFDocument, font: PDFFont, budget: Budget, patient: BudgetPatient) {
+    const terms = getBudgetCommercialTerms(budget);
+    if (!terms.customized) return;
+    const brand = rgb(0.50, 0.04, 0.04);
+    const ink = rgb(0.22, 0.22, 0.22);
+    const notice = terms.customizedPayment
+        ? "Condições de pagamento personalizadas: consulte o anexo ao final."
+        : "Observações complementares: consulte o anexo ao final.";
+    doc.getPage(0).drawText(notice, { x: 24, y: 638, size: 9, font, color: brand });
+    const size = 10;
+    const margin = 32;
+    const width = 595 - margin * 2;
+    let page: PDFPage;
+    let y = 0;
+    let index = 0;
+    function startPage() {
+        page = doc.addPage([595, 842]);
+        index++;
+        page.drawText("ENGRAVIDA", { x: margin, y: 795, size: 14, font, color: brand });
+        page.drawText("Condições comerciais — Anexo" + (index > 1 ? " (continuação)" : ""), { x: margin, y: 765, size: 16, font, color: brand });
+        page.drawLine({ start: { x: margin, y: 750 }, end: { x: 595 - margin, y: 750 }, color: brand, thickness: 0.7 });
+        y = 728;
+    }
+    function line(value: string, color = ink) {
+        for (const paragraph of value.replace(/[\r\t]/g, " ").split("\n")) {
+            let current = "";
+            for (const character of paragraph) {
+                if (current && font.widthOfTextAtSize(current + character, size) > width) {
+                    if (y < 48) startPage();
+                    page.drawText(current.trimEnd(), { x: margin, y, size, font, color });
+                    y -= 16;
+                    current = character.trimStart();
+                } else current += character;
+            }
+            if (y < 48) startPage();
+            page.drawText(current, { x: margin, y, size, font, color });
+            y -= 16;
+        }
+    }
+    startPage();
+    line("Paciente: " + patient.name);
+    line("Emissão: " + brazilianDate(budget.issueDate));
+    y -= 12;
+    if (terms.customizedPayment) {
+        line("As condições de pagamento abaixo prevalecem sobre as condições de pagamento do tratamento de fertilização impressas no modelo. Os valores, as cobranças separadas e as demais regras do modelo permanecem inalterados.");
+        y -= 12;
+        if (terms.paymentMethod) line("Forma de pagamento: " + terms.paymentMethod);
+        line("Parcelamento: " + (terms.installments || "Não definido"));
+    }
+    if (terms.notes) {
+        y -= 12;
+        line("Observações:", brand);
+        line(terms.notes);
+    }
+}
+
 export async function generateBudgetPdf(budget: Budget, patient: BudgetPatient) {
     const model = getBudgetModel(budget.model);
     const { pdf, font: fontBytes, template } = await loadBudgetTemplate(budget.model);
@@ -55,6 +114,7 @@ export async function generateBudgetPdf(budget: Budget, patient: BudgetPatient) 
     drawFitted(page, font, patient.name, template.patient, template.size, template.minSize);
     drawFitted(page, font, unitLabel, template.unit, template.size, template.minSize);
     page.drawText(brazilianDate(budget.issueDate), { ...template.issue, size: template.size, font, color: rgb(1, 1, 1) });
+    appendCommercialTerms(doc, font, budget, patient);
     doc.setTitle(model.title + " – " + patient.name);
     doc.setAuthor("Engravida");
     return doc.save();
@@ -62,7 +122,14 @@ export async function generateBudgetPdf(budget: Budget, patient: BudgetPatient) 
 
 export function buildClinisysBudgetPayload(budget: Budget, patient: BudgetPatient, pdf: Uint8Array) {
     const model = getBudgetModel(budget.model);
-    const conditions = [model.conditions, budget.responsible && "Responsável: " + budget.responsible].filter(Boolean).join("\n");
+    const terms = getBudgetCommercialTerms(budget);
+    const conditions = [
+        terms.paymentMethod && "Pagamento: " + terms.paymentMethod,
+        terms.installments ? "Parcelamento: " + terms.installments : "Parcelamento: Não definido",
+        model.conditions,
+        budget.responsible && "Responsável: " + budget.responsible,
+        terms.notes,
+    ].filter(Boolean).join("\n");
     return {
         codigo: budget.code,
         prontuario: Number(patient.record),

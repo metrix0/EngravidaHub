@@ -18,6 +18,24 @@ import { budgetExpiration, budgetModels, budgetSchema, budgetUnits, currency, ty
 const fieldClass =
     "h-11 w-full min-w-0 rounded-xl border border-border bg-white px-3.5 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400";
 const labelClass = "mb-2 block text-xs font-semibold text-slate-600";
+const paymentOptions = [
+    { value: "", label: "Não definido" },
+    { value: "Pix", label: "Pix" },
+    { value: "Cartão de crédito", label: "Cartão de crédito" },
+    { value: "Cartão de débito", label: "Cartão de débito" },
+    { value: "Boleto", label: "Boleto" },
+    { value: "Dinheiro", label: "Dinheiro" },
+    { value: "custom", label: "Outro / pagamento combinado" },
+];
+const installmentOptions = [
+    { value: "", label: "Não definido" },
+    { value: "À vista", label: "À vista" },
+    ...Array.from({ length: 11 }, (_, index) => {
+        const count = index + 2;
+        return { value: `${count}x`, label: `${count} parcelas` };
+    }),
+    { value: "custom", label: "Condições personalizadas" },
+];
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
 export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lockedUnit: string | null; defaultResponsible: string }) {
@@ -28,6 +46,30 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     const responsible = formatSystemUserName(defaultResponsible);
     const selectedModel = budgetModels.find((option) => option.value === model) ?? budgetModels[0];
     const validUntil = budgetExpiration(issueDate, selectedModel.validityDays);
+    const [paymentOption, setPaymentOption] = useState<string>(budgetModels[0].defaultPaymentMethod);
+    const [customPayment, setCustomPayment] = useState("");
+    const [installmentOption, setInstallmentOption] = useState<string>(budgetModels[0].defaultInstallments);
+    const [customInstallments, setCustomInstallments] = useState("");
+    const [notes, setNotes] = useState<string>(budgetModels[0].defaultNotes);
+    const paymentMethod = paymentOption === "custom" ? customPayment.trim() : paymentOption;
+    const installments = installmentOption === "custom" ? customInstallments.trim() : installmentOption;
+    const customTermsReady = (paymentOption !== "custom" || !!paymentMethod) && (installmentOption !== "custom" || !!installments);
+
+    function resetCommercialFields(template: typeof selectedModel) {
+        setPaymentOption(template.defaultPaymentMethod);
+        setCustomPayment("");
+        setInstallmentOption(template.defaultInstallments);
+        setCustomInstallments("");
+        setNotes(template.defaultNotes);
+    }
+
+    function changeModel(value: string) {
+        if (value === model) return;
+        const next = budgetModels.find((option) => option.value === value);
+        if (!next) return;
+        setModel(value);
+        resetCommercialFields(next);
+    }
 
     const [patients, setPatients] = useState<BudgetPatient[]>([]);
     const [patient, setPatient] = useState<BudgetPatient | null>(null);
@@ -51,16 +93,18 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     }, []);
     useEffect(() => () => { if (objectUrl.current) URL.revokeObjectURL(objectUrl.current); }, []);
 
-    const candidate = { code, record: patient?.record ?? "", model, unit, issueDate, responsible };
+    const candidate = { code, record: patient?.record ?? "", model, unit, issueDate, responsible, paymentMethod, installments, notes };
     const snapshot = JSON.stringify(candidate);
     const fields = budgetSchema.shape;
     const patientReady = fields.record.safeParse(candidate.record).success && fields.code.safeParse(code).success;
     const identificationReady = fields.model.safeParse(model).success && fields.unit.safeParse(unit).success && fields.responsible.safeParse(responsible).success;
     const datesReady = fields.issueDate.safeParse(issueDate).success;
+    const commercialReady = customTermsReady && fields.paymentMethod.safeParse(paymentMethod).success && fields.installments.safeParse(installments).success && fields.notes.safeParse(notes).success;
     const summaryChecks = [
         { ready: patientReady, label: patientReady ? "Paciente selecionado" : "Selecionar paciente" },
         { ready: identificationReady, label: identificationReady ? "Identificação preenchida" : "Conferir identificação e unidade" },
         { ready: datesReady, label: datesReady ? "Data válida" : "Conferir data de emissão" },
+        ...(!commercialReady ? [{ ready: false, label: "Conferir condições comerciais" }] : []),
     ];
 
     function cancelPatientSearch() {
@@ -146,6 +190,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         setError("");
         setUnit(lockedUnit || "");
         setIssueDate(today());
+        resetCommercialFields(selectedModel);
         if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
         objectUrl.current = "";
         setPdfUrl("");
@@ -155,9 +200,13 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     async function submitBudget(action: "pdf" | "send") {
         if (pending.current) return;
         setError("");
+        if (!customTermsReady) {
+            setError("Preencha as condições comerciais personalizadas ou selecione outra opção.");
+            return;
+        }
         const parsed = budgetSchema.safeParse(candidate);
         if (!parsed.success) {
-            setError("Selecione o paciente, o modelo e a unidade e confira a data de emissão.");
+            setError("Selecione o paciente, o modelo e a unidade e confira a data de emissão e as condições comerciais.");
             return;
         }
         pending.current = true;
@@ -249,7 +298,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     <label className={labelClass}>Modelo de orçamento</label>
                                     <DropdownSelect
                                         value={model}
-                                        onChange={setModel}
+                                        onChange={changeModel}
                                         options={[...budgetModels]} disabled={!!busy}
                                         widthClassName="w-full"
                                     />
@@ -274,14 +323,43 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                         </section>
 
                         <section className="border-t border-border pt-6">
-                            <h2 className="text-lg font-bold text-slate-900">3. Condições do modelo oficial</h2>
+                            <h2 className="text-lg font-bold text-slate-900">3. Condições comerciais</h2>
                             <div className="mt-5 text-sm">
                                 <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
                                     <span>{selectedModel.baseDescription}</span>
                                     <span>{currency.format(selectedModel.basePrice)}</span>
                                 </div>
                                 <p className="mt-3 text-slate-600">{selectedModel.conditions}</p>
-                                <p className="mt-2 text-xs text-slate-500">Os valores, a validade e as condições são definidos pelo PDF oficial do modelo.</p>
+                            </div>
+                            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                                <div className="min-w-0">
+                                    <label className={labelClass}>Forma de pagamento <span className="font-medium text-slate-400">(opcional)</span></label>
+                                    <DropdownSelect value={paymentOption} onChange={(value) => { setPaymentOption(value); setCustomPayment(""); }} options={paymentOptions} disabled={!!busy} widthClassName="w-full" dynamic />
+                                    {paymentOption === "custom" && (
+                                        <div className="mt-3">
+                                            <label htmlFor="orcamentos-pagamento" className={labelClass}>Detalhar pagamento</label>
+                                            <input id="orcamentos-pagamento" className={fieldClass} placeholder="Ex.: entrada via Pix + cartão" maxLength={200} disabled={!!busy} value={customPayment} onChange={(event) => setCustomPayment(event.target.value)} />
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="min-w-0">
+                                    <label className={labelClass}>Parcelamento <span className="font-medium text-slate-400">(opcional)</span></label>
+                                    <DropdownSelect value={installmentOption} onChange={(value) => { setInstallmentOption(value); setCustomInstallments(""); }} options={[{ value: selectedModel.defaultInstallments, label: selectedModel.defaultInstallments }, ...installmentOptions]} disabled={!!busy} widthClassName="w-full" dynamic />
+                                    {installmentOption === "custom" && (
+                                        <div className="mt-3">
+                                            <label htmlFor="orcamentos-parcelamento" className={labelClass}>Detalhar parcelamento</label>
+                                            <input id="orcamentos-parcelamento" className={fieldClass} placeholder="Ex.: entrada + 6 parcelas, juros negociados" maxLength={200} disabled={!!busy} value={customInstallments} onChange={(event) => setCustomInstallments(event.target.value)} />
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="sm:col-span-2">
+                                    <label htmlFor="orcamentos-observacoes" className={labelClass}>Observações <span className="font-medium text-slate-400">(opcional)</span></label>
+                                    <textarea id="orcamentos-observacoes" rows={4} className="w-full rounded-xl border border-border bg-white px-3.5 py-3 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400" placeholder="Ex.: condições negociadas, juros, prazos ou informações adicionais" maxLength={4000} disabled={!!busy} value={notes} onChange={(event) => setNotes(event.target.value)} />
+                                </div>
+                                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-xs text-slate-500">Condições personalizadas serão incluídas no anexo do PDF.</p>
+                                    <button type="button" onClick={() => resetCommercialFields(selectedModel)} disabled={!!busy} className="text-xs font-semibold text-brand hover:underline disabled:opacity-50">Restaurar padrão do modelo</button>
+                                </div>
                             </div>
                         </section>
                     </div>

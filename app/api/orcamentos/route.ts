@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     if (input?.action === "search") return search(input, budgetUnitForLock(access.permission.unit_lock));
     if (!input || !["pdf", "send"].includes(input.action)) return json({ error: "Ação inválida." }, 400);
     const parsed = budgetSchema.safeParse(input.budget);
-    if (!parsed.success) return json({ error: "Confira o paciente, o modelo, a unidade e a data de emissão do orçamento." }, 400);
+    if (!parsed.success) return json({ error: "Confira o paciente, o modelo, a unidade, a data de emissão e as condições comerciais do orçamento." }, 400);
     const budget = parsed.data;
     const lockedUnit = budgetUnitForLock(access.permission.unit_lock);
     if (lockedUnit !== null && budget.unit !== lockedUnit) return json({ error: "Unidade não autorizada." }, 403);

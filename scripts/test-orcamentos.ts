@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { PDFDocument, PDFArray, PDFRawStream } from "pdf-lib";
-import { budgetSchema, budgetUnitForLock, budgetExpiration } from "../lib/orcamentos/budget";
+import { budgetSchema, budgetUnitForLock, budgetExpiration, getBudgetCommercialTerms } from "../lib/orcamentos/budget";
 import { buildClinisysBudgetPayload, generateBudgetPdf, loadBudgetTemplate } from "../lib/orcamentos/pdf";
 
 const budget = budgetSchema.parse({
@@ -60,4 +60,35 @@ test("PDF oficial intacto, seis páginas, personalização e payload Clinisys", 
     assert.match(payload.condicoes, /TED \(R\$ 3\.000\) cobrada separadamente/);
     assert.equal(payload.pdf.nome, budget.code + ".pdf");
     assert.deepEqual(Buffer.from(payload.pdf.conteudo, "base64"), Buffer.from(bytes));
+});
+
+test("condições comerciais padrão e personalizadas, com anexo somente quando necessário", async () => {
+    const defaults = getBudgetCommercialTerms(budget);
+    assert.equal(defaults.installments, "Em até 12x com juros de 2% a.m.");
+    assert.equal(defaults.paymentMethod, "");
+    assert.equal(defaults.customized, false);
+    const original = await PDFDocument.load(await generateBudgetPdf(budget, patient));
+    const explicitDefaults = budgetSchema.parse({ ...budget, paymentMethod: "", installments: defaults.installments, notes: "" });
+    assert.equal((await PDFDocument.load(await generateBudgetPdf(explicitDefaults, patient))).getPageCount(), 6);
+    const custom = budgetSchema.parse({ ...budget, paymentMethod: "Pix", installments: "À vista", notes: "Condição negociada." });
+    const bytes = await generateBudgetPdf(custom, patient);
+    const generated = await PDFDocument.load(bytes);
+    assert.equal(generated.getPageCount(), 7);
+    assert.notDeepEqual(pageContents(generated, 0), pageContents(original, 0));
+    for (let i = 1; i < 6; i++) assert.deepEqual(pageContents(generated, i), pageContents(original, i));
+    const payload = buildClinisysBudgetPayload(custom, patient, bytes);
+    assert.match(payload.condicoes, /Pagamento: Pix/);
+    assert.match(payload.condicoes, /Parcelamento: À vista/);
+    assert.match(payload.condicoes, /Condição negociada/);
+    assert.doesNotMatch(payload.condicoes, /Em até 12x/);
+    assert.equal(payload.valor_total, 12000);
+    const cleared = budgetSchema.parse({ ...budget, installments: "" });
+    assert.equal(getBudgetCommercialTerms(cleared).customizedPayment, true);
+    assert.match(buildClinisysBudgetPayload(cleared, patient, bytes).condicoes, /Parcelamento: Não definido/);
+    const notesOnly = budgetSchema.parse({ ...budget, notes: "Observação adicional" });
+    assert.equal(getBudgetCommercialTerms(notesOnly).customizedPayment, false);
+    assert.equal((await PDFDocument.load(await generateBudgetPdf(notesOnly, patient))).getPageCount(), 7);
+    const manyNotes = budgetSchema.parse({ ...custom, notes: "Observações da negociação. ".repeat(150) });
+    assert.ok((await PDFDocument.load(await generateBudgetPdf(manyNotes, patient))).getPageCount() > 7);
+    assert.equal(budgetSchema.safeParse({ ...budget, notes: "a".repeat(4001) }).success, false);
 });
