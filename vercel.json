@@ -74,6 +74,6 @@
       "schedule": "40 */3 * * *"
     }
   ],
-  "buildCommand": "node scripts/temp-patient-schema.cjs",
+  "buildCommand": "node --import tsx scripts/temp-patient-schema.cjs",
   "ignoreCommand": "exit 1"
 }
