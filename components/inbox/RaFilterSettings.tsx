@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { LoaderCircle, PencilLine, Plus, Trash2, X } from "lucide-react";
 import { DataTable, DropdownSelect, Modal, SearchFilter, Skeleton, type DataTableColumn } from "@/components";
 import FilterButton from "@/components/ui/FilterButton";
+import { SCHEDULING_TIME_OPTIONS } from "@/lib/scheduling/options";
 import { normalizeRaName, type RaRule, type RaRules } from "@/lib/scheduling/raAvailability";
 import type { SchedulingDoctorOption, SchedulingUnitOption } from "@/types/scheduling";
 
@@ -120,6 +121,15 @@ export default function RaFilterSettings() {
     function changeDay(day: number, patch: Partial<DayDraft>) {
         setDraft(current => current.map((entry, index) => index === day ? { ...entry, ...patch } : entry));
         setNotice(""); setFormError("");
+    }
+
+    function timeOptions(day: number) {
+        const query = timeInputs[day] ?? "";
+        const options = SCHEDULING_TIME_OPTIONS.filter(option => option.value.includes(query));
+        if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(query) && !options.some(option => option.value === query)) {
+            options.push({ value: query, label: query });
+        }
+        return options.map(option => ({ ...option, disabled: draft[day].times.includes(option.value) }));
     }
 
     function addTime(day: number) {
@@ -267,9 +277,22 @@ export default function RaFilterSettings() {
                                                     {draft[day].enabled ? (
                                                         <div className="flex flex-wrap items-center gap-1.5">
                                                             {draft[day].times.map(time => <span key={time} className="inline-flex h-8 items-center gap-1 rounded-md bg-brand-soft px-2 text-xs font-semibold tabular-nums text-brand">{time}<button type="button" disabled={saving} onClick={() => changeDay(day, { times: draft[day].times.filter(value => value !== time) })} aria-label={"Remover " + time + " de " + days[day]} className="cursor-pointer"><X size={12} /></button></span>)}
-                                                            <div className="flex items-center gap-1">
-                                                                <input type="time" value={timeInputs[day] ?? ""} disabled={saving} aria-label={"Adicionar horário em " + days[day]} onChange={event => setTimeInputs(current => ({ ...current, [day]: event.target.value }))} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addTime(day); } }} className="h-8 w-[112px] rounded-lg border border-border px-2 text-xs outline-none focus:border-brand" />
-                                                                <button type="button" disabled={saving || !timeInputs[day]} onClick={() => addTime(day)} aria-label={"Adicionar horário em " + days[day]} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border text-brand hover:bg-brand-soft disabled:opacity-40"><Plus size={15} /></button>
+                                                            <div className="flex items-center gap-1" role="group" aria-label={"Adicionar horário em " + days[day]} onKeyDown={event => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) { event.preventDefault(); addTime(day); } }}>
+                                                                <DropdownSelect
+                                                                    value={timeInputs[day] ?? ""}
+                                                                    onChange={value => setTimeInputs(current => ({ ...current, [day]: value }))}
+                                                                    options={timeOptions(day)}
+                                                                    searchable
+                                                                    searchValue={timeInputs[day] ?? ""}
+                                                                    onSearchChange={value => setTimeInputs(current => ({ ...current, [day]: value }))}
+                                                                    searchPlaceholder="HH:mm"
+                                                                    dynamic
+                                                                    withinScrollParent
+                                                                    disabled={saving}
+                                                                    widthClassName="w-[112px] [&>div:first-child]:h-8! [&>div:first-child]:rounded-lg! [&>div:first-child]:px-2! [&>div:first-child]:gap-1! [&>div:first-child]:text-xs! [&>div:first-child]:shadow-none! [&>div:first-child>button]:h-6! [&>div:first-child>button]:w-5!"
+                                                                    dropdownWidthClassName="w-[120px]"
+                                                                />
+                                                                <button type="button" disabled={saving || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(timeInputs[day] ?? "") || draft[day].times.includes(timeInputs[day] ?? "")} onClick={() => addTime(day)} aria-label={"Adicionar horário em " + days[day]} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border text-brand hover:bg-brand-soft disabled:opacity-40"><Plus size={15} /></button>
                                                             </div>
                                                             {!draft[day].times.length && <span className="text-xs text-slate-400">Bloqueado</span>}
                                                         </div>
