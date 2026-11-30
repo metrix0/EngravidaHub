@@ -97,6 +97,7 @@ type UserPermission = {
     allowed_tabs: TabId[];
     attendant_id: string | null;
     unit_id: string | null;
+    queue_id: string | null;
     active: boolean;
 };
 
@@ -444,7 +445,7 @@ export default function UsuariosPage() {
             }],
             permissions: [{
                 auth_user_id: INVITATION_DRAFT_ID, preset: NO_PRESET_ID,
-                allowed_tabs: [], attendant_id: null, unit_id: null, active: true,
+                allowed_tabs: [], attendant_id: null, unit_id: null, queue_id: null, active: true,
             }],
             group_memberships: [],
         });
@@ -586,13 +587,9 @@ export default function UsuariosPage() {
         const selectedAttendant = nextAttendantId
             ? currentData.attendants.find((attendant) => attendant.id === nextAttendantId) ?? null
             : null;
-        const nextQueueId = !nextAttendantId
-            ? null
-            : patch.queue_id !== undefined
-                ? patch.queue_id
-                : patch.attendant_id !== undefined
-                    ? selectedAttendant?.queue_id ?? null
-                    : user.queue_id;
+        const nextQueueId = patch.queue_id !== undefined
+            ? patch.queue_id
+            : user.queue_id ?? (patch.attendant_id !== undefined ? selectedAttendant?.queue_id ?? null : null);
         const nextManualGroupIds =
             patch.manual_group_ids ?? user.manual_group_ids;
         const nextActive =
@@ -603,6 +600,7 @@ export default function UsuariosPage() {
             allowed_tabs: nextAllowedTabs,
             attendant_id: nextAttendantId,
             unit_id: user.unit_id,
+            queue_id: nextAttendantId ? null : nextQueueId,
             active: nextActive,
         };
 
@@ -1005,6 +1003,8 @@ function buildUserViews(data: ApiResponse, units: Unit[]): UserView[] {
                 ? attendantsById.get(permission.attendant_id) ?? null
                 : null
             : attendantsByAuthUserId.get(user.id) ?? null;
+        const queueId = attendant ? attendant.queue_id : permission?.queue_id ?? null;
+        const queueName = data.queues.find((queue) => queue.id === queueId)?.name ?? attendant?.queue_name ?? "Nenhum";
         const unitId = permission?.unit_id ?? null;
         const unit = unitId ? unitsById.get(unitId) ?? null : null;
         const memberships = membershipsByUserId.get(user.id) ?? [];
@@ -1035,8 +1035,8 @@ function buildUserViews(data: ApiResponse, units: Unit[]): UserView[] {
                 : attendant?.id ?? null,
             unit_id: unitId,
             unit_name: unit?.name ?? "Todas",
-            queue_id: attendant?.queue_id ?? null,
-            queue_name: attendant?.queue_name ?? "Nenhum",
+            queue_id: queueId,
+            queue_name: queueName,
             group_ids: groupIds,
             manual_group_ids: manualGroupIds,
             automatic_group_ids: automaticGroupIds,
@@ -1226,8 +1226,6 @@ function UserDetailsPanel({
         { label: "Nenhum", value: NO_VALUE_ID },
         ...queues.map((queue) => ({ label: queue.name, value: queue.id })),
     ];
-    const hasAttendant = Boolean(user.attendant_id);
-
     return (
         <DetailsSidePanel
             open={open}
@@ -1333,13 +1331,8 @@ function UserDetailsPanel({
                                 disabled={saving}
                                 onChange={(value) => {
                                     const attendantId = value === NO_VALUE_ID ? null : value;
-                                    const attendant = attendantId
-                                        ? attendants.find((item) => item.id === attendantId) ?? null
-                                        : null;
-
                                     void onSave(user, {
                                         attendant_id: attendantId,
-                                        queue_id: attendant?.queue_id ?? null,
                                     });
                                 }}
                                 options={attendantOptions}
@@ -1349,8 +1342,8 @@ function UserDetailsPanel({
 
                         <PanelControlRow label="Fila">
                             <DropdownSelect
-                                value={hasAttendant ? user.queue_id ?? NO_VALUE_ID : NO_VALUE_ID}
-                                disabled={saving || !hasAttendant}
+                                value={user.queue_id ?? NO_VALUE_ID}
+                                disabled={saving}
                                 onChange={(value) =>
                                     void onSave(user, {
                                         queue_id: value === NO_VALUE_ID ? null : value,
