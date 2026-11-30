@@ -1,40 +1,25 @@
 import { NextResponse } from "next/server";
 import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 import { clinisysBudgetRequest } from "@/lib/clinisys/client";
-import { budgetSchema, budgetUnitForLock, patientFilters, type BudgetPatient } from "@/lib/orcamentos/budget";
+import { searchLocalPatients, searchAllLocalPatients, searchClinisysPatients } from "@/lib/clinisys/patients";
+import { budgetSchema, budgetUnitForLock } from "@/lib/orcamentos/budget";
 import { buildClinisysBudgetPayload, generateBudgetPdf } from "@/lib/orcamentos/pdf";
 
 export const maxDuration = 60;
 const headers = { "Cache-Control": "private, no-store" };
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers });
-type PatientResponse = { pacientes?: Array<{ prontuario?: string | number; paciente_nome?: string; unidade_id?: string | number; unidade_nome?: string }> };
-
-async function patients(filter: string, term: string): Promise<BudgetPatient[]> {
-    const params = new URLSearchParams({ [filter]: term });
-    const response = await clinisysBudgetRequest<PatientResponse>("GET", "/Pacientes/Cadastros?" + params);
-    return (response.pacientes ?? []).flatMap((patient) => {
-        const record = String(patient.prontuario ?? "").trim();
-        const name = String(patient.paciente_nome ?? "").trim();
-        return record && name ? [{
-            record, name, unit: String(Number(patient.unidade_id) || ""),
-            unitName: String(patient.unidade_nome ?? ""),
-        }] : [];
-    });
-}
-
-async function search(input: { filter?: unknown; q?: unknown }, lockedUnit: string | null) {
+async function search(input: { q?: unknown; source?: unknown }, lockedUnit: string | null) {
     if (lockedUnit === "") return json({ error: "Unidade não vinculada ao Clinisys." }, 403);
-    const filter = typeof input.filter === "string" ? input.filter : "nome";
-    let term = typeof input.q === "string" ? input.q.trim() : "";
-    if (["cpf", "rg", "celular", "prontuario"].includes(filter)) term = term.replace(/\D/g, "");
-    if (!patientFilters.some((entry) => entry.value === filter) || term.length < 3 || term.length > 200) {
-        return json({ error: "Informe um filtro e pelo menos três caracteres." }, 400);
+    const term = typeof input.q === "string" ? input.q.trim() : "";
+    if (term.length < 3 || term.length > 200) {
+        return json({ error: "Informe pelo menos três caracteres." }, 400);
     }
     try {
-        const results = await patients(filter, term);
-        return json({ patients: results.filter((patient) => !lockedUnit || patient.unit === lockedUnit) });
+        const local = await searchAllLocalPatients(term, lockedUnit);
+        if (local.length || input.source !== "clinisys") return json({ patients: local });
+        return json({ patients: await searchClinisysPatients(term, lockedUnit) });
     } catch {
-        return json({ error: "Não foi possível consultar pacientes no Clinisys. Verifique a integração e tente novamente." }, 502);
+        return json({ error: "Não foi possível consultar pacientes. Tente novamente." }, 502);
     }
 }
 
@@ -46,12 +31,12 @@ export async function POST(request: Request) {
     if (input?.action === "search") return search(input, budgetUnitForLock(access.permission.unit_lock));
     if (!input || !["pdf", "send"].includes(input.action)) return json({ error: "Ação inválida." }, 400);
     const parsed = budgetSchema.safeParse(input.budget);
-    if (!parsed.success) return json({ error: "Confira os campos, procedimentos, descontos e datas do orçamento." }, 400);
+    if (!parsed.success) return json({ error: "Confira o paciente, o modelo, a unidade, a data de emissão e as condições comerciais do orçamento." }, 400);
     const budget = parsed.data;
     const lockedUnit = budgetUnitForLock(access.permission.unit_lock);
     if (lockedUnit !== null && budget.unit !== lockedUnit) return json({ error: "Unidade não autorizada." }, 403);
     try {
-        const matches = await patients("prontuario", budget.record);
+        const matches = await searchLocalPatients("prontuario", budget.record, lockedUnit);
         const patient = matches.find((row) => row.record.replace(/^0+/, "") === budget.record.replace(/^0+/, ""));
         if (!patient || (lockedUnit && patient.unit !== lockedUnit)) return json({ error: "Paciente não encontrado ou fora da unidade autorizada." }, 404);
         const pdf = await generateBudgetPdf(budget, patient);
@@ -65,6 +50,6 @@ export async function POST(request: Request) {
         await clinisysBudgetRequest("POST", "/Pacientes/Orcamentos", buildClinisysBudgetPayload(budget, patient, pdf));
         return json({ code: budget.code });
     } catch {
-        return json({ error: "Não foi possível concluir a operação no Clinisys. Em caso de falha no envio, tente novamente com o mesmo código." }, 502);
+        return json({ error: input.action === "pdf" ? "Não foi possível gerar o PDF. Tente novamente." : "Não foi possível concluir a operação no Clinisys. Em caso de falha no envio, tente novamente com o mesmo código." }, 502);
     }
 }

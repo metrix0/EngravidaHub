@@ -14,6 +14,7 @@ const ONLINE_WINDOW_MS = 90_000;
 type PermissionRow = {
   auth_user_id: string;
   preset: string;
+  queue_id: string | null;
   active: boolean;
 };
 
@@ -72,7 +73,7 @@ export async function getInternalChatUsers({
       );
       return [] as User[];
     }),
-    supabase.from("user_permissions").select("auth_user_id, preset, active"),
+    supabase.from("user_permissions").select("auth_user_id, preset, active, queue_id"),
     supabase
       .from("attendants")
       .select("auth_user_id, name, queue_id, is_online"),
@@ -130,6 +131,7 @@ export async function getInternalChatUsers({
       // Linked attendants already have an explicit CRM online/offline state.
       // Presence is only the fallback for users without an attendant record.
       const online = attendant ? Boolean(attendant.is_online) : heartbeatOnline;
+      const queueId = attendant ? attendant.queue_id : permission?.queue_id ?? null;
 
       return {
         id: userId,
@@ -139,8 +141,8 @@ export async function getInternalChatUsers({
           (authUser ? getAuthUserName(authUser) : "Usuário"),
         preset: permission?.preset ?? null,
         attendant_name: attendant?.name ?? null,
-        queue_name: attendant?.queue_id
-          ? (queues.get(attendant.queue_id)?.name ?? null)
+        queue_name: queueId
+          ? (queues.get(queueId)?.name ?? null)
           : null,
         active: permission?.active ?? true,
         online,

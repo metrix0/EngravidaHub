@@ -35,7 +35,7 @@ import type { RecoveryCandidate } from "@/lib/scheduling/slotRecoveryServer";
 import AgendaIndicators, { AGENDA_NOTE_COLOR, AgendaLegend } from "@/components/scheduling/AgendaIndicators";
 import { DetailsSidePanel } from "@/components/ui/DetailsSidePanel";
 import type { AgendaFreeSlot, OperationalAgendaReport } from "@/lib/scheduling/operationalAgenda";
-import { filterRaFreeSlots } from "@/lib/scheduling/raAvailability";
+import { filterRaFreeSlots, type RaRules } from "@/lib/scheduling/raAvailability";
 import WeekCalendar, {
     formatLocalDateKey,
 } from "@/components/scheduling/WeekCalendar";
@@ -89,7 +89,7 @@ export default function AppointmentsPage() {
     const recoveryFailures = useRef(new Map<number, number>());
     const [metricsOpen, setMetricsOpen] = useState(false);
     const [initialSlot, setInitialSlot] = useState<AgendaFreeSlot | null>(null);
-    const [agendaReport, setAgendaReport] = useState<(OperationalAgendaReport & { missingDoctors?: Array<{ doctorName: string }>; raFirstEvaluationCounts?: Record<string, number> }) | null>(null);
+    const [agendaReport, setAgendaReport] = useState<(OperationalAgendaReport & { missingDoctors?: Array<{ doctorName: string }>; raFirstEvaluationCounts?: Record<string, number>; raRules?: RaRules }) | null>(null);
     const [loadingReport, setLoadingReport] = useState(true);
     const [reportError, setReportError] = useState<string | null>(null);
     const [monthlyMetricsReport, setMonthlyMetricsReport] = useState<OperationalAgendaReport | null>(null);
@@ -169,7 +169,7 @@ export default function AppointmentsPage() {
 
     const raFreeSlots = useMemo(() =>
         raFilterValues.includes("enabled")
-            ? filterRaFreeSlots(agendaReport?.slots ?? [], units, doctors, agendaReport?.raFirstEvaluationCounts)
+            ? filterRaFreeSlots(agendaReport?.raRules ?? {}, agendaReport?.slots ?? [], units, doctors, agendaReport?.raFirstEvaluationCounts)
             : agendaReport?.slots ?? [],
         [raFilterValues, agendaReport, units, doctors],
     );

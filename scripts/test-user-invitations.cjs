@@ -32,6 +32,22 @@ function reset() {
   access = { ok: true }; createError = null; inviteError = null; writeError = null;
 }
 
+// Model automatic memberships from either a linked attendant or a standalone user queue.
+function syncAutomaticMemberships() {
+  for (const member of tables.internal_group_members) member.automatic = false;
+  for (const row of [...tables.attendants, ...tables.user_permissions]) {
+    const group = tables.internal_groups.find(group => group.queue_id && group.queue_id === row.queue_id);
+    if (!row.auth_user_id || !group) continue;
+    let member = tables.internal_group_members.find(member => member.auth_user_id === row.auth_user_id && member.group_id === group.id);
+    if (!member) {
+      member = { auth_user_id: row.auth_user_id, group_id: group.id, manual: false };
+      tables.internal_group_members.push(member);
+    }
+    member.automatic = true;
+  }
+  tables.internal_group_members = tables.internal_group_members.filter(member => member.manual || member.automatic);
+}
+
 function query(table) {
   let predicates = [], op = 'read', values, one = false;
   const chain = new Proxy({}, { get(_, key) {
@@ -46,27 +62,19 @@ function query(table) {
         matched = [rows.find(row => row.auth_user_id === values.auth_user_id)];
         if (!matched[0]) { matched[0] = {}; rows.push(matched[0]); }
         Object.assign(matched[0], values);
+        if (table === 'user_permissions') syncAutomaticMemberships();
       }
       if (op === 'insert') {
         matched = Array.isArray(values) ? values : [values]; rows.push(...matched);
       }
       if (op === 'update') {
         matched.forEach(row => {
-          const previousUser = row.auth_user_id;
           Object.assign(row, values);
-          // Model the existing attendants trigger: queue membership is automatic.
-          if (table === 'attendants') {
-            tables.internal_group_members.forEach(member => {
-              if (member.auth_user_id === previousUser) member.automatic = false;
-            });
-            const group = tables.internal_groups.find(group => group.queue_id === row.queue_id);
-            if (row.auth_user_id && group) {
-              let member = tables.internal_group_members.find(member => member.auth_user_id === row.auth_user_id && member.group_id === group.id);
-              if (!member) { member = { auth_user_id: row.auth_user_id, group_id: group.id, manual: false }; tables.internal_group_members.push(member); }
-              member.automatic = true;
-            }
-            tables.internal_group_members = tables.internal_group_members.filter(member => member.manual || member.automatic);
+          if (table === 'attendants' && row.auth_user_id) {
+            const permission = tables.user_permissions.find(permission => permission.auth_user_id === row.auth_user_id);
+            if (permission) permission.queue_id = null;
           }
+          if (table === 'attendants' || table === 'user_permissions') syncAutomaticMemberships();
         });
       }
       if (op === 'delete') tables[table] = rows.filter(row => !matched.includes(row));
@@ -180,6 +188,28 @@ const request = body => ({ url: 'https://preview-engravida.vercel.app/api/usuari
   assert.deepEqual(plain(tables.user_permissions[0].allowed_tabs), []);
   assert.deepEqual(tables.internal_group_members.map(row => row.group_id), ['automatic']);
 
+  // A queue can be assigned without an attendant, including invitations.
+  reset();
+  const standalone = { ...settings, preset: 'gestor', attendant_id: null, manual_group_ids: [] };
+  assert.equal((await route.POST(request({ ...standalone, queue_id: 'missing' }))).status, 404);
+  assert.equal((await route.POST(request(standalone))).status, 201);
+  assert.equal(tables.user_permissions[0].queue_id, 'queue');
+  assert.equal(tables.attendants[0].auth_user_id, null);
+  assert.deepEqual(tables.internal_group_members.map(row => [row.group_id, row.automatic]), [['automatic', true]]);
+  const standaloneListed = await (await route.GET()).json();
+  assert.equal(standaloneListed.permissions[0].queue_id, 'queue');
+  const editStandalone = { ...standalone, auth_user_id: 'new-user' };
+  assert.equal((await route.PATCH(request({ ...editStandalone, attendant_id: 'attendant' }))).status, 200);
+  assert.equal(tables.user_permissions[0].queue_id, null);
+  assert.equal(tables.attendants[0].queue_id, 'queue');
+  assert.equal((await route.PATCH(request(editStandalone))).status, 200);
+  assert.equal(tables.user_permissions[0].queue_id, 'queue');
+  assert.equal(tables.attendants[0].auth_user_id, null);
+  assert.deepEqual(tables.internal_group_members.map(row => row.group_id), ['automatic']);
+  assert.equal((await route.PATCH(request({ ...editStandalone, queue_id: null, manual_group_ids: ['automatic'] }))).status, 200);
+  assert.equal(tables.user_permissions[0].queue_id, null);
+  assert.deepEqual(tables.internal_group_members.map(row => [row.group_id, row.automatic, row.manual]), [['automatic', false, true]]);
+
   // Invalidation must bypass an older in-flight list and its eventual response.
   const resolvers = [];
   const cache = load('lib/supabase/authAdmin.ts', {}, {
@@ -206,6 +236,10 @@ const request = body => ({ url: 'https://preview-engravida.vercel.app/api/usuari
   assert.equal(page.buildUserViews(viewData, tables.units)[0].can_invite, true);
   viewData.users[0].last_sign_in_at = '2026-10-09';
   assert.equal(page.buildUserViews(viewData, tables.units)[0].can_invite, false);
+  const standaloneView = page.buildUserViews(standaloneListed, tables.units)[0];
+  assert.equal(standaloneView.attendant_id, null);
+  assert.equal(standaloneView.queue_id, 'queue');
+  assert.equal(standaloneView.queue_name, 'Assistência');
   const preset = page.PRESETS.find(preset => preset.id === 'atendente');
   assert.ok(preset.default_tabs.includes('inteligencia_agenda'));
   assert.ok(!preset.default_tabs.includes('assistente'));

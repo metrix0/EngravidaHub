@@ -10,6 +10,7 @@ export type DropdownSelectOption = {
     description?: string;
     disabled?: boolean;
     strikethrough?: boolean;
+    keepOpen?: boolean;
 };
 
 type DropdownSelectProps = {
@@ -30,6 +31,8 @@ type DropdownSelectProps = {
     emptyLabel?: string;
     invalid?: boolean;
     dynamic?: boolean;
+    withinScrollParent?: boolean;
+    optionTone?: "default" | "primary";
 };
 
 export function DropdownSelect({
@@ -50,6 +53,8 @@ export function DropdownSelect({
     emptyLabel = "Nenhuma opção encontrada.",
     invalid = false,
     dynamic = false,
+    withinScrollParent = false,
+    optionTone = "default",
 }: DropdownSelectProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
     const [open, setOpen] = useState(false);
@@ -74,12 +79,22 @@ export function DropdownSelect({
         function updateMenuSpace() {
             const rect = wrapperRef.current?.getBoundingClientRect();
             if (!rect) return;
-            const below = window.innerHeight - rect.bottom - 20;
-            const above = rect.top - 20;
+            let top = 20;
+            let bottom = window.innerHeight - 20;
+            if (withinScrollParent) {
+                for (let ancestor = wrapperRef.current?.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                    if (!/auto|scroll|hidden|clip/.test(window.getComputedStyle(ancestor).overflowY)) continue;
+                    const bounds = ancestor.getBoundingClientRect();
+                    top = Math.max(top, bounds.top);
+                    bottom = Math.min(bottom, bounds.bottom);
+                }
+            }
+            const below = bottom - rect.bottom;
+            const above = rect.top - top;
             const openAbove = below < 290 && above > below;
             setMenuSpace({
                 above: openAbove,
-                height: Math.max(0, Math.min(288, Math.floor((openAbove ? above : below) - 2))),
+                height: Math.max(0, Math.min(288, Math.floor((openAbove ? above : below) - (withinScrollParent ? 10 : 2)))),
             });
         }
 
@@ -90,12 +105,12 @@ export function DropdownSelect({
             window.removeEventListener("resize", updateMenuSpace);
             window.removeEventListener("scroll", updateMenuSpace, true);
         };
-    }, [dynamic, open]);
+    }, [dynamic, open, withinScrollParent]);
 
     function selectValue(option: DropdownSelectOption) {
         if (option.disabled) return;
         onChange(option.value);
-        setOpen(false);
+        if (!option.keepOpen) setOpen(false);
     }
 
     return (
@@ -140,7 +155,7 @@ export function DropdownSelect({
                 </button>
             )}
 
-            <div className={`absolute right-0 z-[80] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-card shadow-lg transition-all duration-150 ${dynamic && menuSpace?.above ? "bottom-full mb-2 origin-bottom" : "mt-2 origin-top"} ${dropdownWidthClassName} ${open ? "pointer-events-auto translate-y-0 scale-100 opacity-100" : "pointer-events-none -translate-y-1 scale-[0.98] opacity-0"}`}>
+            <div className={`absolute right-0 z-[80] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border bg-card shadow-lg transition-all duration-150 ${dynamic && menuSpace?.above ? "bottom-full mb-2 origin-bottom" : "mt-2 origin-top"} ${dropdownWidthClassName} ${withinScrollParent && !open ? "hidden" : ""} ${open ? "pointer-events-auto translate-y-0 scale-100 opacity-100" : "pointer-events-none -translate-y-1 scale-[0.98] opacity-0"}`}>
                 <div className="max-h-72 overflow-y-auto py-1" style={dynamic && menuSpace ? { maxHeight: menuSpace.height } : undefined}>
                     {loading ? (
                         <div className="flex items-center gap-2 px-4 py-3 text-sm font-medium text-muted">
@@ -162,14 +177,14 @@ export function DropdownSelect({
                                     className={`flex w-full flex-col items-start px-4 py-2.5 text-left transition ${
                                         option.disabled
                                             ? "cursor-not-allowed bg-slate-50/70 text-slate-300"
-                                            : `cursor-pointer hover:bg-slate-50 ${selected ? "text-brand" : "text-muted"}`
+                                            : `cursor-pointer hover:bg-slate-50 ${selected ? "text-brand" : optionTone === "primary" ? "text-slate-700" : "text-muted"}`
                                     }`}
                                 >
                                     <span className={`w-full truncate text-sm font-medium ${option.strikethrough ? "line-through decoration-1" : ""}`}>
                                         {option.label}
                                     </span>
                                     {option.description ? (
-                                        <span className={`mt-0.5 w-full truncate text-xs font-normal ${option.disabled ? "text-slate-300" : "text-slate-400"}`}>
+                                        <span className={`mt-0.5 w-full truncate text-xs font-normal ${option.disabled ? "text-slate-300" : optionTone === "primary" ? "text-slate-500" : "text-slate-400"}`}>
                                             {option.description}
                                         </span>
                                     ) : null}

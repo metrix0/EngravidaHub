@@ -43,6 +43,7 @@ type UserPermissionRow = {
     preset: string;
     allowed_tabs: string[];
     attendant_id: string | null;
+    queue_id: string | null;
     active: boolean;
     created_at: string;
     updated_at: string;
@@ -366,8 +367,7 @@ async function saveUserPermissions(body: Record<string, unknown>) {
         const preset = normalizePresetValue(body.preset);
         const allowedTabs = normalizeAllowedTabs(body.allowed_tabs);
         const attendantId = normalizeNullableId(body.attendant_id);
-        const requestedQueueId = normalizeNullableId(body.queue_id);
-        const queueId = attendantId ? requestedQueueId : null;
+        const queueId = normalizeNullableId(body.queue_id);
         const manualGroupIds = normalizeIdArray(body.manual_group_ids);
         const active = typeof body.active === "boolean" ? body.active : true;
 
@@ -390,6 +390,9 @@ async function saveUserPermissions(body: Record<string, unknown>) {
                     allowed_tabs:
                         preset === NO_PRESET_ID ? [] : allowedTabs,
                     attendant_id: attendantId,
+                    // Keep a standalone assignment until the attendant link is synced.
+                    // The database trigger clears it after linking.
+                    ...(!attendantId ? { queue_id: queueId } : {}),
                     ...(Object.hasOwn(body, "unit_id")
                         ? { unit_id: normalizeNullableId(body.unit_id) }
                         : {}),
@@ -457,7 +460,7 @@ async function saveUserPermissions(body: Record<string, unknown>) {
 
 async function validateUserPermissionSelection(body: Record<string, unknown>) {
     const attendantId = normalizeNullableId(body.attendant_id);
-    const queueId = attendantId ? normalizeNullableId(body.queue_id) : null;
+    const queueId = normalizeNullableId(body.queue_id);
     const manualGroupIds = normalizeIdArray(body.manual_group_ids);
     const unitId = normalizeNullableId(body.unit_id);
     if (unitId) {

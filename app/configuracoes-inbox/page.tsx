@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { LoaderCircle, PencilLine, Plus, Trash2 } from "lucide-react";
 import { DataTable, Modal, Pagination, SearchFilter, SidePanel, Skeleton, type DataTableColumn } from "@/components";
+import RaFilterSettings from "@/components/inbox/RaFilterSettings";
 import type { PrewrittenMessage } from "@/components/inbox/InboxPrewrittenMessagesController";
 
 const PAGE_SIZE = 20;
@@ -120,9 +121,9 @@ export default function ConfiguracoesInboxPage() {
     ];
 
     return (
-        <main className="flex h-full w-full overflow-y-auto bg-white text-slate-900 md:h-screen">
+        <main className="flex h-full w-full flex-col overflow-hidden bg-white text-slate-900 md:h-screen md:flex-row">
             <SidePanel />
-            <section className="min-w-0 flex-1 px-4 py-5 pb-16 md:px-8 md:py-8">
+            <section className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 pt-5 pb-16 md:px-8 md:pt-8 md:pb-16">
                 <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight text-slate-950 md:text-3xl">Configurações Inbox</h1>
@@ -149,6 +150,7 @@ export default function ConfiguracoesInboxPage() {
                         )}
                     </>
                 )}
+                <RaFilterSettings />
             </section>
 
             <Modal open={editing !== null} onClose={() => { if (!saving) setEditing(null); }} width={640} height="auto" maxHeight="82vh" ariaLabelledBy="inbox-template-modal-title">
