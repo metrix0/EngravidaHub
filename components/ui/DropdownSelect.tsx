@@ -31,6 +31,7 @@ type DropdownSelectProps = {
     emptyLabel?: string;
     invalid?: boolean;
     dynamic?: boolean;
+    withinScrollParent?: boolean;
     optionTone?: "default" | "primary";
 };
 
@@ -52,6 +53,7 @@ export function DropdownSelect({
     emptyLabel = "Nenhuma opção encontrada.",
     invalid = false,
     dynamic = false,
+    withinScrollParent = false,
     optionTone = "default",
 }: DropdownSelectProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -77,12 +79,22 @@ export function DropdownSelect({
         function updateMenuSpace() {
             const rect = wrapperRef.current?.getBoundingClientRect();
             if (!rect) return;
-            const below = window.innerHeight - rect.bottom - 20;
-            const above = rect.top - 20;
+            let top = 20;
+            let bottom = window.innerHeight - 20;
+            if (withinScrollParent) {
+                for (let ancestor = wrapperRef.current?.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                    if (!/auto|scroll|hidden|clip/.test(window.getComputedStyle(ancestor).overflowY)) continue;
+                    const bounds = ancestor.getBoundingClientRect();
+                    top = Math.max(top, bounds.top);
+                    bottom = Math.min(bottom, bounds.bottom);
+                }
+            }
+            const below = bottom - rect.bottom;
+            const above = rect.top - top;
             const openAbove = below < 290 && above > below;
             setMenuSpace({
                 above: openAbove,
-                height: Math.max(0, Math.min(288, Math.floor((openAbove ? above : below) - 2))),
+                height: Math.max(0, Math.min(288, Math.floor((openAbove ? above : below) - (withinScrollParent ? 10 : 2)))),
             });
         }
 
@@ -93,7 +105,7 @@ export function DropdownSelect({
             window.removeEventListener("resize", updateMenuSpace);
             window.removeEventListener("scroll", updateMenuSpace, true);
         };
-    }, [dynamic, open]);
+    }, [dynamic, open, withinScrollParent]);
 
     function selectValue(option: DropdownSelectOption) {
         if (option.disabled) return;

@@ -22,6 +22,7 @@ export type FilterButtonProps = {
     searchPlaceholder?: string;
     explicitSelection?: boolean;
     dynamic?: boolean;
+    withinScrollParent?: boolean;
 };
 
 export default function FilterButton({
@@ -37,6 +38,7 @@ export default function FilterButton({
                                          searchPlaceholder = "Buscar",
                                          explicitSelection = false,
                                          dynamic = false,
+                                         withinScrollParent = false,
                                      }: FilterButtonProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
     const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -102,11 +104,21 @@ export default function FilterButton({
         function updateMenuSpace() {
             const rect = wrapperRef.current?.getBoundingClientRect();
             if (!rect) return;
-            const below = window.innerHeight - rect.bottom - 20;
-            const above = rect.top - 20;
+            let top = 20;
+            let bottom = window.innerHeight - 20;
+            if (withinScrollParent) {
+                for (let ancestor = wrapperRef.current?.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                    if (!/auto|scroll|hidden|clip/.test(window.getComputedStyle(ancestor).overflowY)) continue;
+                    const bounds = ancestor.getBoundingClientRect();
+                    top = Math.max(top, bounds.top);
+                    bottom = Math.min(bottom, bounds.bottom);
+                }
+            }
+            const below = bottom - rect.bottom;
+            const above = rect.top - top;
             const overhead = singleSelect ? 0 : 54;
             const openAbove = below < 288 + overhead && above > below;
-            setMenuSpace({ above: openAbove, height: Math.max(48, Math.min(288, Math.floor((openAbove ? above : below) - overhead))) });
+            setMenuSpace({ above: openAbove, height: Math.max(48, Math.min(288, Math.floor((openAbove ? above : below) - overhead - (withinScrollParent ? 10 : 0)))) });
         }
         updateMenuSpace();
         window.addEventListener("resize", updateMenuSpace);
@@ -115,7 +127,7 @@ export default function FilterButton({
             window.removeEventListener("resize", updateMenuSpace);
             window.removeEventListener("scroll", updateMenuSpace, true);
         };
-    }, [dynamic, open, singleSelect]);
+    }, [dynamic, open, singleSelect, withinScrollParent]);
 
     function updateAppliedValues(nextValues: string[]) {
         if (!isControlled) {
