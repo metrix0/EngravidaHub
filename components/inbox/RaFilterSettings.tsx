@@ -95,6 +95,7 @@ export default function RaFilterSettings() {
         .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
     const selectedDoctors = doctorOptions.map(option => option.value).filter(value => doctorSelection === null || doctorSelection.includes(value));
     const existingCount = selectedDoctors.filter(value => Boolean(filter?.rules[unit]?.[value])).length;
+    const hasScope = Boolean(unit && selectedDoctors.length);
 
     function selectScope(nextUnit: string, nextSelection: string[] | null) {
         const names = [...(doctorsByUnit.get(nextUnit)?.keys() ?? [])].filter(name => nextSelection === null || nextSelection.includes(name));
@@ -229,23 +230,23 @@ export default function RaFilterSettings() {
                 <DataTable columns={columns} rows={rows} getRowKey={row => row.unit + ":" + row.doctor} minWidth={1100} cardPadding={false} emptyMessage="Nenhuma regra encontrada." />
             )}
 
-            <Modal open={editing} onClose={() => { if (!saving) { setEditing(false); setConfirmation(null); } }} width={980} height={confirmation ? "auto" : "min(760px, 88vh)"} maxHeight="88vh" ariaLabelledBy="ra-editor-title" closeOnEscape={!saving} closeOnOverlayClick={!saving}>
+            <Modal open={editing} onClose={() => { if (!saving) { setEditing(false); setConfirmation(null); } }} width={confirmation ? 480 : 980} height={confirmation ? "auto" : hasScope ? "82vh" : "min(480px, 82vh)"} maxHeight="82vh" ariaLabelledBy="ra-editor-title" closeOnEscape={!saving} closeOnOverlayClick={!saving}>
                 <div className="flex min-h-0 flex-1 flex-col">
                     <header className="shrink-0 px-5 pt-5 pb-4 md:px-7 md:pt-6">
                         <h2 id="ra-editor-title" className="pr-10 text-xl font-bold text-slate-900">{confirmation === "remove" ? "Remover regra" : confirmation === "save" ? "Aplicar regras" : "Regra de RA"}</h2>
                     </header>
-                    <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 md:px-7">
+                    {!confirmation && (
+                        <div className="relative z-20 grid shrink-0 gap-3 px-5 pb-4 sm:grid-cols-2 md:px-7">
+                            <DropdownSelect value={unit} onChange={value => selectScope(value, null)} options={unitOptions} placeholder="Selecione a unidade" dynamic withinScrollParent widthClassName="w-full" disabled={saving} />
+                            <FilterButton values={selectedDoctors} onChange={values => selectScope(unit, values)} options={doctorOptions} label="Todos os médicos" searchable searchPlaceholder="Buscar médico..." explicitSelection dynamic withinScrollParent widthClassName="w-full" disabled={saving || !unit} />
+                        </div>
+                    )}
+                    <div className={`min-h-0 flex-1 px-5 pb-5 md:px-7 ${!confirmation && hasScope ? "overflow-y-auto" : ""}`}>
                         {confirmation ? (
                             <p className="text-sm text-slate-700">{confirmation === "remove" ? `Remover as regras de ${existingCount} médico(s)?` : `Substituir as regras dos ${selectedDoctors.length} médicos selecionados?`}</p>
-                        ) : (
-                            <>
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                    <DropdownSelect value={unit} onChange={value => selectScope(value, null)} options={unitOptions} placeholder="Selecione a unidade" dynamic withinScrollParent widthClassName="w-full" disabled={saving} />
-                                    <FilterButton values={selectedDoctors} onChange={values => selectScope(unit, values)} options={doctorOptions} label="Todos os médicos" searchable searchPlaceholder="Buscar médico..." explicitSelection dynamic withinScrollParent widthClassName="w-full" disabled={saving || !unit} />
-                                </div>
-                                {unit && selectedDoctors.length > 0 && (
+                        ) : hasScope && (
                                     <>
-                                        <div className="mt-4 flex flex-wrap items-end gap-x-6 gap-y-3">
+                                        <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
                                             <div className="space-y-1.5">
                                                 <p className="text-xs font-semibold text-slate-600">Duração da consulta</p>
                                                 <DropdownSelect value={duration} onChange={setDuration} options={SCHEDULING_DURATION_OPTIONS.some(option => option.value === duration) ? SCHEDULING_DURATION_OPTIONS : [...SCHEDULING_DURATION_OPTIONS, { value: duration, label: duration + " min" }]} widthClassName="w-[160px]" dynamic withinScrollParent disabled={saving} />
@@ -286,8 +287,6 @@ export default function RaFilterSettings() {
                                             })}
                                         </div>
                                     </>
-                                )}
-                            </>
                         )}
                         {formError && <p role="alert" className="mt-3 text-sm text-red">{formError}</p>}
                     </div>

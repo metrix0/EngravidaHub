@@ -254,7 +254,7 @@ export default function FilterButton({
             )}
 
             <div
-                className={`absolute right-0 z-50 w-full overflow-hidden rounded-xl border shadow-lg transition-all duration-150 ${dynamic && menuSpace?.above ? "bottom-full mb-2 origin-bottom" : "mt-2 origin-top"} ${
+                className={`absolute right-0 z-50 w-full overflow-hidden rounded-xl border shadow-lg transition-all duration-150 ${dynamic && menuSpace?.above ? "bottom-full mb-2 origin-bottom" : "mt-2 origin-top"} ${withinScrollParent && !open ? "hidden" : ""} ${
                     open
                         ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
                         : "pointer-events-none -translate-y-1 scale-98 opacity-0"
