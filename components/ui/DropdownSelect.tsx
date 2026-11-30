@@ -31,6 +31,7 @@ type DropdownSelectProps = {
     emptyLabel?: string;
     invalid?: boolean;
     dynamic?: boolean;
+    optionTone?: "default" | "primary";
 };
 
 export function DropdownSelect({
@@ -51,6 +52,7 @@ export function DropdownSelect({
     emptyLabel = "Nenhuma opção encontrada.",
     invalid = false,
     dynamic = false,
+    optionTone = "default",
 }: DropdownSelectProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
     const [open, setOpen] = useState(false);
@@ -163,14 +165,14 @@ export function DropdownSelect({
                                     className={`flex w-full flex-col items-start px-4 py-2.5 text-left transition ${
                                         option.disabled
                                             ? "cursor-not-allowed bg-slate-50/70 text-slate-300"
-                                            : `cursor-pointer hover:bg-slate-50 ${selected ? "text-brand" : "text-muted"}`
+                                            : `cursor-pointer hover:bg-slate-50 ${selected ? "text-brand" : optionTone === "primary" ? "text-slate-700" : "text-muted"}`
                                     }`}
                                 >
                                     <span className={`w-full truncate text-sm font-medium ${option.strikethrough ? "line-through decoration-1" : ""}`}>
                                         {option.label}
                                     </span>
                                     {option.description ? (
-                                        <span className={`mt-0.5 w-full truncate text-xs font-normal ${option.disabled ? "text-slate-300" : "text-slate-400"}`}>
+                                        <span className={`mt-0.5 w-full truncate text-xs font-normal ${option.disabled ? "text-slate-300" : optionTone === "primary" ? "text-slate-500" : "text-slate-400"}`}>
                                             {option.description}
                                         </span>
                                     ) : null}

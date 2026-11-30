@@ -42,12 +42,14 @@ const installmentOptions = [
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
 function patientDisplayName(value: string) {
-    const name = value.trim().replace(/\s+/g, " ");
-    if (name !== name.toLocaleUpperCase("pt-BR") && name !== name.toLocaleLowerCase("pt-BR")) return name;
+    const name = value.trim().replace(/^[`´\s]+/, "").replace(/\s+/g, " ");
     const particles = new Set(["da", "das", "de", "do", "dos", "e"]);
-    return name.toLocaleLowerCase("pt-BR").split(" ").map((word, index) =>
-        index > 0 && particles.has(word) ? word : word.replace(/(^|[-'])\p{L}/gu, letter => letter.toLocaleUpperCase("pt-BR")),
-    ).join(" ");
+    return name.split(" ").map((word, index) => {
+        const lower = word.toLocaleLowerCase("pt-BR");
+        if (index > 0 && particles.has(lower)) return lower;
+        if (word !== word.toLocaleUpperCase("pt-BR") && word !== lower) return word;
+        return lower.replace(/(^|[-'’])\p{L}/gu, letter => letter.toLocaleUpperCase("pt-BR"));
+    }).join(" ");
 }
 
 function patientPhone(value: string) {
@@ -293,7 +295,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     loading={searchLoading} loadingLabel="Buscando pacientes..."
                                     emptyLabel={patientSearch.trim().length < 3 ? "Digite pelo menos três caracteres." : patient ? "Paciente selecionado." : searchError || "Nenhum paciente encontrado."}
                                     disabled={!!busy || attempted} widthClassName="w-full" dropdownWidthClassName="w-full"
-                                    dynamic
+                                    dynamic optionTone="primary"
                                 />
                                 {searchError && <p className="mt-2 text-xs text-red-600">{searchError}</p>}
                             </div>
