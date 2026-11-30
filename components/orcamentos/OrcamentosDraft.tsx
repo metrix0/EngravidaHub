@@ -430,7 +430,17 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                             {attempted && !saved && <p className="mt-3 text-xs text-slate-500">Em caso de falha, reenvie com o mesmo código para evitar duplicidade.</p>}
                             {error && <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
                         </Card>
-                        {patient && <button type="button" disabled={!!busy} onClick={() => { if (window.confirm("Iniciar outro orçamento? As alterações não enviadas serão descartadas.")) resetBudget(); }} className="mt-4 animate-modal-pop motion-reduce:!animate-none w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Novo orçamento</button>}
+                        <div
+                            aria-hidden={!patient}
+                            inert={!patient}
+                            className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out motion-reduce:transition-none ${patient ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+                        >
+                            <div className="min-h-0 overflow-hidden">
+                                <div className="pt-4">
+                                    <button type="button" disabled={!!busy || !patient} onClick={() => { if (window.confirm("Iniciar outro orçamento? As alterações não enviadas serão descartadas.")) resetBudget(); }} className="w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Novo orçamento</button>
+                                </div>
+                            </div>
+                        </div>
                     </aside>
                 </form>
                 <Modal open={previewOpen} onClose={() => setPreviewOpen(false)} ariaLabelledBy="orcamentos-pdf-title">
