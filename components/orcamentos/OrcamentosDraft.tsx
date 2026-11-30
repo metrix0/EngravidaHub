@@ -13,7 +13,7 @@ import {
 import { DropdownSelect } from "@/components/ui/DropdownSelect";
 import { Modal } from "@/components/ui/Modal";
 import { formatSystemUserName } from "@/lib/users/formatSystemUserName";
-import { budgetExpiration, budgetModels, budgetSchema, budgetUnits, currency, patientFilters, type BudgetPatient } from "@/lib/orcamentos/budget";
+import { budgetExpiration, budgetModels, budgetSchema, budgetUnits, currency, type BudgetPatient } from "@/lib/orcamentos/budget";
 
 const fieldClass =
     "h-11 w-full min-w-0 rounded-xl border border-border bg-white px-3.5 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400";
@@ -29,11 +29,14 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     const selectedModel = budgetModels.find((option) => option.value === model) ?? budgetModels[0];
     const validUntil = budgetExpiration(issueDate, selectedModel.validityDays);
 
-    const [filter, setFilter] = useState("nome");
     const [patients, setPatients] = useState<BudgetPatient[]>([]);
     const [patient, setPatient] = useState<BudgetPatient | null>(null);
     const [code, setCode] = useState("");
-    const [busy, setBusy] = useState<"search" | "pdf" | "send" | null>(null);
+    const [busy, setBusy] = useState<"pdf" | "send" | null>(null);
+    const [searchLoading, setSearchLoading] = useState(false);
+    const [searchError, setSearchError] = useState("");
+    const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const searchRequest = useRef<AbortController | null>(null);
     const pending = useRef(false);
     const [searched, setSearched] = useState<"local" | "clinisys" | null>(null);
     const [attempted, setAttempted] = useState(false);
@@ -42,6 +45,10 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     const [pdfUrl, setPdfUrl] = useState("");
     const [previewOpen, setPreviewOpen] = useState(false);
     const objectUrl = useRef("");
+    useEffect(() => () => {
+        if (searchTimer.current) clearTimeout(searchTimer.current);
+        searchRequest.current?.abort();
+    }, []);
     useEffect(() => () => { if (objectUrl.current) URL.revokeObjectURL(objectUrl.current); }, []);
 
     const candidate = { code, record: patient?.record ?? "", model, unit, issueDate, responsible };
@@ -56,27 +63,56 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         { ready: datesReady, label: datesReady ? "Data válida" : "Conferir data de emissão" },
     ];
 
-    async function searchPatients(source: "local" | "clinisys" = "local") {
-        if (pending.current || attempted || patientSearch.trim().length < 3) return;
-        pending.current = true;
-        setBusy("search");
-        setError("");
+    function cancelPatientSearch() {
+        if (searchTimer.current) clearTimeout(searchTimer.current);
+        searchTimer.current = null;
+        searchRequest.current?.abort();
+        searchRequest.current = null;
+    }
+
+    async function searchPatients(term: string, source: "local" | "clinisys") {
+        if (pending.current || attempted || term.trim().length < 3) return;
+        cancelPatientSearch();
+        const controller = new AbortController();
+        searchRequest.current = controller;
+        setSearchLoading(true);
+        setSearchError("");
         setSearched(null);
         setPatients([]);
         try {
             const response = await fetch("/api/orcamentos", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "search", filter, q: patientSearch.trim(), source }),
+                body: JSON.stringify({ action: "search", q: term.trim(), source }),
+                signal: controller.signal,
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || "Não foi possível buscar pacientes.");
+            if (controller.signal.aborted) return;
             setPatients(data.patients);
             setSearched(source);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Não foi possível buscar pacientes.");
+            if (controller.signal.aborted) return;
+            setSearchError(err instanceof Error ? err.message : "Não foi possível buscar pacientes.");
+            if (source === "clinisys") setSearched("local");
         } finally {
-            pending.current = false;
-            setBusy(null);
+            if (!controller.signal.aborted) setSearchLoading(false);
+        }
+    }
+
+    function changePatientSearch(value: string) {
+        cancelPatientSearch();
+        setPatientSearch(value);
+        setPatients([]);
+        setSearched(null);
+        setSearchError("");
+        // Selecting another patient must not leave the previous patient's budget active.
+        setPatient(null);
+        setCode("");
+        setError("");
+        const term = value.trim();
+        setSearchLoading(term.length >= 3);
+        if (term.length >= 3) {
+            searchTimer.current = setTimeout(() => void searchPatients(term, "local"), 300);
         }
     }
 
@@ -86,13 +122,20 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
             setCode("HUB-" + crypto.randomUUID());
             setUnit(lockedUnit || (budgetUnits.some((option) => option.value === result.unit) ? result.unit : ""));
         }
+        cancelPatientSearch();
+        setSearchLoading(false);
+        setSearchError("");
         setPatient(result);
+        setPatientSearch(result.name);
         setPatients([]);
         setSearched(null);
         setError("");
     }
 
     function resetBudget() {
+        cancelPatientSearch();
+        setSearchLoading(false);
+        setSearchError("");
         setPatientSearch("");
         setPatients([]);
         setPatient(null);
@@ -156,52 +199,38 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                     <div className="min-w-0 space-y-6">
                         <section>
                             <h2 className="text-lg font-bold text-slate-900">1. Paciente</h2>
-                            <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end">
-                                <div className="min-w-0 flex-1">
-                                    <label htmlFor="orcamentos-paciente" className={labelClass}>
-                                        Buscar por
-                                    </label>
-                                    <div className="mb-2">
-                                        <DropdownSelect value={filter} onChange={(value) => { setFilter(value); setPatients([]); setSearched(null); }} options={patientFilters} disabled={!!busy || attempted} widthClassName="w-full" />
-                                    </div>
-                                    <div className="relative">
-                                        <input
-                                            id="orcamentos-paciente"
-                                            className={fieldClass + " pr-10"}
-                                            placeholder="Buscar paciente..."
-                                            value={patientSearch}
-                                            onChange={(event) => { setPatientSearch(event.target.value); setPatients([]); setSearched(null); }} disabled={!!busy || attempted} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchPatients(); } }}
-                                            autoComplete="off"
-                                        />
-                                        <Search size={16} className="pointer-events-none absolute right-3.5 top-3.5 text-slate-400" />
-                                    </div>
-                                </div>
-                                <button type="button" onClick={() => void searchPatients()} disabled={!!busy || attempted || patientSearch.trim().length < 3} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:opacity-50 disabled:cursor-not-allowed">
-                                    {busy === "search" && <LoaderCircle size={16} className="animate-spin" />} Buscar paciente
-                                </button>
+                            <div className="mt-5">
+                                <DropdownSelect
+                                    value={patient?.record ?? ""}
+                                    onChange={(value) => {
+                                        if (value === "clinisys-search") {
+                                            void searchPatients(patientSearch, "clinisys");
+                                            return;
+                                        }
+                                        const result = patients.find((entry) => entry.record === value);
+                                        if (result) selectPatient(result);
+                                    }}
+                                    options={[
+                                        ...patients.map((result) => ({
+                                            value: result.record, label: result.name,
+                                            description: "Prontuário " + result.record + " · " + result.unitName,
+                                        })),
+                                        ...(searched === "local" && !patients.length ? [{
+                                            value: "clinisys-search", label: "Buscar no Clinisys",
+                                            description: "Nenhum paciente encontrado no Hub", keepOpen: true,
+                                        }] : []),
+                                    ]}
+                                    searchable searchValue={patientSearch} onSearchChange={changePatientSearch}
+                                    searchPlaceholder="Digite nome, CPF, telefone, e-mail ou prontuário"
+                                    icon={<Search size={16} />}
+                                    loading={searchLoading} loadingLabel="Buscando pacientes..."
+                                    emptyLabel={patientSearch.trim().length < 3 ? "Digite pelo menos três caracteres." : patient ? "Paciente selecionado." : searchError || "Nenhum paciente encontrado."}
+                                    disabled={!!busy || attempted} widthClassName="w-full" dropdownWidthClassName="w-full"
+                                    dynamic
+                                />
+                                {searchError && <p className="mt-2 text-xs text-red-600">{searchError}</p>}
                             </div>
-                            {patients.length > 0 && (
-                                <div className="mt-4 max-h-64 overflow-y-auto rounded-xl border border-border">
-                                    {patients.map((result) => (
-                                        <button key={result.record} type="button" onClick={() => selectPatient(result)} disabled={!!busy || attempted} className="block w-full border-b border-border px-4 py-3 text-left text-sm last:border-b-0 hover:bg-slate-50">
-                                            <span className="block font-semibold text-slate-700">{result.name}</span>
-                                            <span className="text-xs text-slate-500">Prontuário {result.record} · {result.unitName}</span>
-                                        </button>
-                                    ))}
-                                </div>
-                            )}
-                            {searched && !patients.length && (
-                                <div className="mt-4 flex flex-wrap items-center gap-3">
-                                    <p className="text-sm text-slate-500">{searched === "local" ? "Nenhum paciente encontrado no Hub." : "Nenhum paciente encontrado."}</p>
-                                    {searched === "local" && (
-                                        <button type="button" onClick={() => void searchPatients("clinisys")} disabled={!!busy || attempted}
-                                            className="inline-flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                                            <Search size={16} /> Buscar no Clinisys
-                                        </button>
-                                    )}
-                                </div>
-                            )}
-                            <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                            {patient && <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                                 <div>
                                     <p className="text-xs font-medium text-slate-500">Paciente selecionado</p>
                                     <p className="mt-1 font-semibold text-slate-700">{patient?.name ?? "Nenhum"}</p>
@@ -210,7 +239,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     <p className="text-xs font-medium text-slate-500">Prontuário Clinisys</p>
                                     <p className="mt-1 font-semibold text-slate-700">{patient?.record ?? "—"}</p>
                                 </div>
-                            </div>
+                            </div>}
                         </section>
 
                         <section className="border-t border-border pt-6">

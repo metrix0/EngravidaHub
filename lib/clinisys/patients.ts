@@ -1,6 +1,6 @@
 import { clinisysBudgetRequest } from "@/lib/clinisys/client";
 import { supabase } from "@/lib/supabase/client";
-import { budgetUnits, type BudgetPatient } from "@/lib/orcamentos/budget";
+import { budgetUnits, patientFilters, type BudgetPatient } from "@/lib/orcamentos/budget";
 
 export type RegistryPatient = {
     record: number; name: string; unit_code: string; unit_name: string;
@@ -46,18 +46,49 @@ export async function searchLocalPatients(filter: string, term: string, lockedUn
     return (data ?? []) as BudgetPatient[];
 }
 
-export async function searchClinisysPatients(filter: string, term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
-    // Generic Clinisys filters may match the spouse, not the patient.
-    const params = new URLSearchParams({ [filter === "prontuario" ? filter : "paciente_" + filter]: term });
-    const response = await clinisysBudgetRequest<PatientResponse>("GET", "/Pacientes/Cadastros?" + params);
-    const rows = (response.pacientes ?? []).flatMap((row) => {
-        const patient = registryPatient({
-            record: row.prontuario, name: row.paciente_nome, unit: row.unidade_id, unitName: row.unidade_nome,
-            cpf: row.paciente_cpf, rg: row.paciente_rg, phone: row.paciente_celular,
-            email: row.paciente_email, registeredOn: row.data_cadastro,
-        });
-        return patient && (!lockedUnit || patient.unit_code === lockedUnit) ? [patient] : [];
+// One input searches the applicable identifiers independently (not an AND query).
+export function patientSearchQueries(term: string) {
+    const value = term.trim();
+    const numeric = /^[\d\s().+\/-]+$/.test(value) ? value.replace(/\D/g, "") : "";
+    return patientFilters.flatMap(({ value: filter }) => {
+        const query = ["cpf", "rg", "celular", "prontuario"].includes(filter) ? numeric : value;
+        return query.length >= 3 ? [{ filter, term: query }] : [];
     });
+}
+
+function uniquePatients(rows: BudgetPatient[]) {
+    return [...new Map(rows.map(row => [Number(row.record), row])).values()];
+}
+
+export async function searchAllLocalPatients(term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
+    const results = await Promise.all(patientSearchQueries(term).map(query => searchLocalPatients(query.filter, query.term, lockedUnit)));
+    return uniquePatients(results.flat());
+}
+
+export async function searchClinisysPatients(term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
+    // Each field is searched separately so a match on any field is sufficient.
+    // The shared API client still enforces the global Clinisys rate limit.
+    const responses = await Promise.all(patientSearchQueries(term).map(async ({ filter, term }) => {
+        const params = new URLSearchParams({ [filter === "prontuario" ? filter : "paciente_" + filter]: term });
+        let response: PatientResponse;
+        try {
+            response = await clinisysBudgetRequest<PatientResponse>("GET", "/Pacientes/Cadastros?" + params);
+        } catch (error) {
+            if (error instanceof Error && /^CliniSYS: Nenhum paciente encontrado[.!]?$/i.test(error.message.trim())) return [];
+            throw error;
+        }
+        return (response.pacientes ?? []).flatMap((row) => {
+            const patient = registryPatient({
+                record: row.prontuario, name: row.paciente_nome, unit: row.unidade_id, unitName: row.unidade_nome,
+                cpf: row.paciente_cpf, rg: row.paciente_rg, phone: row.paciente_celular,
+                email: row.paciente_email, registeredOn: row.data_cadastro,
+            });
+            return patient && (!lockedUnit || patient.unit_code === lockedUnit) ? [patient] : [];
+        });
+    }));
+    const rows = [...new Map(responses.flat().map(row => [row.record, row])).values()];
     await ingestClinisysPatients(rows);
-    return searchLocalPatients(filter, term, lockedUnit);
+    return rows.map(row => ({
+        record: String(row.record).padStart(5, "0"), name: row.name, unit: row.unit_code, unitName: row.unit_name,
+    }));
 }

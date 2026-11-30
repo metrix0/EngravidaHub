@@ -10,6 +10,7 @@ export type DropdownSelectOption = {
     description?: string;
     disabled?: boolean;
     strikethrough?: boolean;
+    keepOpen?: boolean;
 };
 
 type DropdownSelectProps = {
@@ -95,7 +96,7 @@ export function DropdownSelect({
     function selectValue(option: DropdownSelectOption) {
         if (option.disabled) return;
         onChange(option.value);
-        setOpen(false);
+        if (!option.keepOpen) setOpen(false);
     }
 
     return (

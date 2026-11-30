@@ -1,25 +1,23 @@
 import { NextResponse } from "next/server";
 import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 import { clinisysBudgetRequest } from "@/lib/clinisys/client";
-import { searchLocalPatients, searchClinisysPatients } from "@/lib/clinisys/patients";
-import { budgetSchema, budgetUnitForLock, patientFilters } from "@/lib/orcamentos/budget";
+import { searchLocalPatients, searchAllLocalPatients, searchClinisysPatients } from "@/lib/clinisys/patients";
+import { budgetSchema, budgetUnitForLock } from "@/lib/orcamentos/budget";
 import { buildClinisysBudgetPayload, generateBudgetPdf } from "@/lib/orcamentos/pdf";
 
 export const maxDuration = 60;
 const headers = { "Cache-Control": "private, no-store" };
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers });
-async function search(input: { filter?: unknown; q?: unknown; source?: unknown }, lockedUnit: string | null) {
+async function search(input: { q?: unknown; source?: unknown }, lockedUnit: string | null) {
     if (lockedUnit === "") return json({ error: "Unidade não vinculada ao Clinisys." }, 403);
-    const filter = typeof input.filter === "string" ? input.filter : "nome";
-    let term = typeof input.q === "string" ? input.q.trim() : "";
-    if (["cpf", "rg", "celular", "prontuario"].includes(filter)) term = term.replace(/\D/g, "");
-    if (!patientFilters.some((entry) => entry.value === filter) || term.length < 3 || term.length > 200) {
-        return json({ error: "Informe um filtro e pelo menos três caracteres." }, 400);
+    const term = typeof input.q === "string" ? input.q.trim() : "";
+    if (term.length < 3 || term.length > 200) {
+        return json({ error: "Informe pelo menos três caracteres." }, 400);
     }
     try {
-        const local = await searchLocalPatients(filter, term, lockedUnit);
+        const local = await searchAllLocalPatients(term, lockedUnit);
         if (local.length || input.source !== "clinisys") return json({ patients: local });
-        return json({ patients: await searchClinisysPatients(filter, term, lockedUnit) });
+        return json({ patients: await searchClinisysPatients(term, lockedUnit) });
     } catch {
         return json({ error: "Não foi possível consultar pacientes. Tente novamente." }, 502);
     }
