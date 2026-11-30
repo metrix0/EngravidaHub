@@ -4,7 +4,8 @@
     "deploymentEnabled": {
       "*": false,
       "main": true,
-      "preview": true
+      "preview": true,
+      "temp-orcamentos-quick-patient-search-20261130": true
     }
   },
   "crons": [
@@ -76,5 +77,7 @@
       "path": "/api/clinisys/patients",
       "schedule": "25 * * * *"
     }
-  ]
+  ],
+  "ignoreCommand": "exit 1",
+  "buildCommand": "node --import tsx scripts/temp-patient-quick-search.cjs"
 }
