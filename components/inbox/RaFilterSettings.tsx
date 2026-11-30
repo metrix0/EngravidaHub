@@ -283,9 +283,9 @@ export default function RaFilterSettings() {
                                                         </label>
                                                     </div>
                                                     {draft[day].enabled ? (
-                                                        <div className="flex flex-col items-start gap-2">
+                                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                                                             {draft[day].ranges.map((range, index) => (
-                                                                <div key={index} className="flex max-w-full flex-wrap items-center gap-1.5" role="group" aria-label={days[day] + " — período " + (index + 1)}>
+                                                                <div key={index} className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label={days[day] + " — período " + (index + 1)}>
                                                                     <DropdownSelect value={range.start} onChange={value => changeRange(day, index, { start: value })} options={timeOptions(range.start)} searchable searchValue={range.start} onSearchChange={value => changeRange(day, index, { start: value })} searchPlaceholder="Início" dynamic withinScrollParent disabled={saving} widthClassName={compactTimeClass} dropdownWidthClassName="w-[120px]" />
                                                                     <span className="text-xs text-slate-400">até</span>
                                                                     <DropdownSelect value={range.end} onChange={value => changeRange(day, index, { end: value })} options={timeOptions(range.end)} searchable searchValue={range.end} onSearchChange={value => changeRange(day, index, { end: value })} searchPlaceholder="Fim" dynamic withinScrollParent disabled={saving} widthClassName={compactTimeClass} dropdownWidthClassName="w-[120px]" />
