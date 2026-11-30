@@ -1,0 +1,25 @@
+name: Temporary commercial terms validation
+on:
+  push:
+    branches: [temp-commercial-terms-v2-20261130]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: node --import tsx scripts/test-orcamentos.ts
+      - run: node --import tsx scripts/temp-custom-terms.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: custom-budget-sample
+          path: /tmp/custom-budget.pdf

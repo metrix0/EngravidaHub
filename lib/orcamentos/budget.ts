@@ -14,7 +14,7 @@ export const budgetUnits = [
     { value: "12", label: "Belo Horizonte", uf: "MG" },
 ];
 
-// Commercial data is defined by the corresponding official PDF, not by the issuer.
+// The official PDF defines the defaults; payment terms may be negotiated per budget.
 export const budgetModels = [{
     value: "fiv",
     label: "Fertilização In Vitro (FIV)",
@@ -22,7 +22,10 @@ export const budgetModels = [{
     validityDays: 30,
     basePrice: 12000,
     baseDescription: "O Tratamento de Fertilização",
-    conditions: "Em até 12x com juros de 2% a.m. Medicações cobradas conforme o uso; TED (R$ 3.000) cobrada separadamente. Demais condições e estimativas no PDF oficial.",
+    defaultPaymentMethod: "",
+    defaultInstallments: "Em até 12x com juros de 2% a.m.",
+    defaultNotes: "",
+    conditions: "Medicações cobradas conforme o uso; TED (R$ 3.000) cobrada separadamente. Demais condições e estimativas no PDF oficial.",
 }] as const;
 export const patientFilters = [
     { value: "nome", label: "Nome" },
@@ -42,6 +45,9 @@ export const budgetSchema = z.strictObject({
     unit: z.string().refine((value) => budgetUnits.some((u) => u.value === value)),
     issueDate: z.iso.date(),
     responsible: z.string().trim().max(150),
+    paymentMethod: z.string().trim().max(200).optional(),
+    installments: z.string().trim().max(200).optional(),
+    notes: z.string().trim().max(4000).optional(),
 });
 
 export type Budget = z.infer<typeof budgetSchema>;
@@ -51,6 +57,15 @@ export function getBudgetModel(model: Budget["model"]) {
     const result = budgetModels.find((entry) => entry.value === model);
     if (!result) throw new Error("Modelo de orçamento não cadastrado.");
     return result;
+}
+
+export function getBudgetCommercialTerms(budget: Budget) {
+    const model = getBudgetModel(budget.model);
+    const paymentMethod = budget.paymentMethod ?? model.defaultPaymentMethod;
+    const installments = budget.installments ?? model.defaultInstallments;
+    const notes = budget.notes ?? model.defaultNotes;
+    const customizedPayment = paymentMethod !== model.defaultPaymentMethod || installments !== model.defaultInstallments;
+    return { paymentMethod, installments, notes, customizedPayment, customized: customizedPayment || notes !== model.defaultNotes };
 }
 
 export function brazilianDate(date: string) {
