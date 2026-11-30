@@ -62,7 +62,24 @@ function uniquePatients(rows: BudgetPatient[]) {
 
 export async function searchAllLocalPatients(term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
     const results = await Promise.all(patientSearchQueries(term).map(query => searchLocalPatients(query.filter, query.term, lockedUnit)));
-    return uniquePatients(results.flat());
+    const matches = uniquePatients(results.flat());
+    if (!matches.length) return matches;
+    let detailsQuery = supabase.from("clinisys_patients")
+        .select("record,unit_code,phone,email,registered_on")
+        .in("record", matches.map(row => Number(row.record)));
+    if (lockedUnit !== null) detailsQuery = detailsQuery.eq("unit_code", lockedUnit);
+    const { data, error } = await detailsQuery;
+    if (error) {
+        console.warn("Falha ao consultar detalhes dos pacientes Clinisys (" + error.code + ").");
+        return matches;
+    }
+    const details = new Map((data ?? []).map(row => [Number(row.record), row]));
+    return matches.map(row => {
+        const detail = details.get(Number(row.record));
+        return detail?.unit_code === row.unit ? {
+            ...row, phone: detail.phone, email: detail.email, registeredOn: detail.registered_on,
+        } : row;
+    });
 }
 
 export async function searchClinisysPatients(term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
@@ -90,5 +107,6 @@ export async function searchClinisysPatients(term: string, lockedUnit: string | 
     await ingestClinisysPatients(rows);
     return rows.map(row => ({
         record: String(row.record).padStart(5, "0"), name: row.name, unit: row.unit_code, unitName: row.unit_name,
+        phone: row.phone, email: row.email, registeredOn: row.registered_on,
     }));
 }

@@ -10,11 +10,12 @@ import {
     Send,
 } from "lucide-react";
 
+import { InitialsAvatar } from "@/components/conversations/InitialsAvatar";
 import Card from "@/components/ui/Card";
 import { DropdownSelect } from "@/components/ui/DropdownSelect";
 import { Modal } from "@/components/ui/Modal";
 import { formatSystemUserName } from "@/lib/users/formatSystemUserName";
-import { budgetExpiration, budgetModels, budgetSchema, budgetUnits, currency, type BudgetPatient } from "@/lib/orcamentos/budget";
+import { brazilianDate, budgetExpiration, budgetModels, budgetSchema, budgetUnits, currency, type BudgetPatient } from "@/lib/orcamentos/budget";
 
 const fieldClass =
     "h-11 w-full min-w-0 rounded-xl border border-border bg-white px-3.5 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400";
@@ -38,6 +39,21 @@ const installmentOptions = [
     { value: "custom", label: "Condições personalizadas" },
 ];
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+
+function patientDisplayName(value: string) {
+    const name = value.trim().replace(/\s+/g, " ");
+    if (name !== name.toLocaleUpperCase("pt-BR") && name !== name.toLocaleLowerCase("pt-BR")) return name;
+    const particles = new Set(["da", "das", "de", "do", "dos", "e"]);
+    return name.toLocaleLowerCase("pt-BR").split(" ").map((word, index) =>
+        index > 0 && particles.has(word) ? word : word.replace(/(^|[-'])\p{L}/gu, letter => letter.toLocaleUpperCase("pt-BR")),
+    ).join(" ");
+}
+
+function patientPhone(value: string) {
+    const digits = value.replace(/\D/g, "");
+    const normalized = (digits.length === 12 || digits.length === 13) && digits.startsWith("55") ? digits.slice(2) : digits;
+    return normalized.replace(/^(\d{2})(\d{4,5})(\d{4})$/, "($1) $2-$3");
+}
 
 export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lockedUnit: string | null; defaultResponsible: string }) {
     const [patientSearch, setPatientSearch] = useState("");
@@ -171,7 +187,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         setSearchLoading(false);
         setSearchError("");
         setPatient(result);
-        setPatientSearch(result.name);
+        setPatientSearch(patientDisplayName(result.name));
         setPatients([]);
         setSearched(null);
         setError("");
@@ -261,7 +277,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     }}
                                     options={[
                                         ...patients.map((result) => ({
-                                            value: result.record, label: result.name,
+                                            value: result.record, label: patientDisplayName(result.name),
                                             description: "Prontuário " + result.record + " · " + result.unitName,
                                         })),
                                         ...(searched === "local" && !patients.length ? [{
@@ -279,16 +295,31 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                 />
                                 {searchError && <p className="mt-2 text-xs text-red-600">{searchError}</p>}
                             </div>
-                            {patient && <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-                                <div>
-                                    <p className="text-xs font-medium text-slate-500">Paciente selecionado</p>
-                                    <p className="mt-1 font-semibold text-slate-700">{patient?.name ?? "Nenhum"}</p>
+                            {patient && (
+                                <div key={patient.record} className="mt-4 animate-modal-pop space-y-3 text-sm motion-reduce:!animate-none">
+                                    <div className="flex min-w-0 items-center gap-3">
+                                        <InitialsAvatar name={patientDisplayName(patient.name)} conversationState={null} />
+                                        <div className="min-w-0">
+                                            <p className="text-xs font-medium text-slate-500">Paciente selecionado</p>
+                                            <p className="break-words text-base font-bold text-slate-900">{patientDisplayName(patient.name)}</p>
+                                        </div>
+                                    </div>
+                                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+                                        {[
+                                            { label: "Prontuário Clinisys", value: patient.record },
+                                            { label: "Unidade de cadastro", value: patient.unitName },
+                                            { label: "Data de cadastro", value: patient.registeredOn ? brazilianDate(patient.registeredOn) : null },
+                                            { label: "Telefone", value: patient.phone ? patientPhone(patient.phone) : null },
+                                            { label: "E-mail", value: patient.email },
+                                        ].filter(item => item.value).map(item => (
+                                            <div key={item.label} className="min-w-0">
+                                                <dt className="text-xs font-medium text-slate-500">{item.label}</dt>
+                                                <dd className="mt-1 break-words font-semibold text-slate-700">{item.value}</dd>
+                                            </div>
+                                        ))}
+                                    </dl>
                                 </div>
-                                <div>
-                                    <p className="text-xs font-medium text-slate-500">Prontuário Clinisys</p>
-                                    <p className="mt-1 font-semibold text-slate-700">{patient?.record ?? "—"}</p>
-                                </div>
-                            </div>}
+                            )}
                         </section>
 
                         <section aria-label="Modelo e identificação">
@@ -367,7 +398,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                             <h2 className="text-lg font-bold text-slate-900">Resumo do orçamento</h2>
                             <div className="mt-4">
                                 <p className="text-xs font-medium text-slate-500">Paciente</p>
-                                <p className="mt-1 break-words text-sm font-semibold text-slate-900">{patient?.name ?? "Nenhum paciente selecionado"}</p>
+                                <p className="mt-1 break-words text-sm font-semibold text-slate-900">{patient ? patientDisplayName(patient.name) : "Nenhum paciente selecionado"}</p>
                                 <p className="mt-1 break-words text-xs text-slate-500">
                                     {budgetModels.find((option) => option.value === model)?.label ?? "Modelo não selecionado"}
                                     {" · "}

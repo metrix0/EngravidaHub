@@ -36,7 +36,10 @@ export const patientFilters = [
     { value: "prontuario", label: "Prontuário" },
 ];
 
-export type BudgetPatient = { record: string; name: string; unit: string; unitName: string };
+export type BudgetPatient = {
+    record: string; name: string; unit: string; unitName: string;
+    phone?: string | null; email?: string | null; registeredOn?: string | null;
+};
 
 export const budgetSchema = z.strictObject({
     code: z.string().regex(/^HUB-[0-9a-f-]{36}$/i),
