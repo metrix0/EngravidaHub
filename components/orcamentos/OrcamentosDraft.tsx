@@ -10,6 +10,7 @@ import {
     Send,
 } from "lucide-react";
 
+import Card from "@/components/ui/Card";
 import { DropdownSelect } from "@/components/ui/DropdownSelect";
 import { Modal } from "@/components/ui/Modal";
 import { formatSystemUserName } from "@/lib/users/formatSystemUserName";
@@ -198,7 +199,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                 <form onSubmit={(event) => event.preventDefault()} className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
                     <div className="min-w-0 space-y-6">
                         <section>
-                            <h2 className="text-lg font-bold text-slate-900">1. Paciente</h2>
+                            <h2 className="text-lg font-bold text-slate-900">Paciente</h2>
                             <div className="mt-5">
                                 <DropdownSelect
                                     value={patient?.record ?? ""}
@@ -242,8 +243,8 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                             </div>}
                         </section>
 
-                        <section className="border-t border-border pt-6">
-                            <h2 className="text-lg font-bold text-slate-900">2. Modelo e identificação</h2>
+                        <section className="pt-6">
+                            <h2 className="text-lg font-bold text-slate-900">Modelo e identificação</h2>
                             <div className="mt-5 grid gap-4 sm:grid-cols-2">
                                 <div className="sm:col-span-2">
                                     <label className={labelClass}>Modelo de orçamento</label>
@@ -273,8 +274,8 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                             </div>
                         </section>
 
-                        <section className="border-t border-border pt-6">
-                            <h2 className="text-lg font-bold text-slate-900">3. Condições do modelo oficial</h2>
+                        <section className="pt-6">
+                            <h2 className="text-lg font-bold text-slate-900">Condições do modelo oficial</h2>
                             <div className="mt-5 text-sm">
                                 <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
                                     <span>{selectedModel.baseDescription}</span>
@@ -286,40 +287,41 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                         </section>
                     </div>
 
-                    <aside className="min-w-0 border-t border-border pt-6 xl:sticky xl:top-2 xl:border-l xl:border-t-0 xl:pl-6 xl:pt-0">
-                        <h2 className="text-lg font-bold text-slate-900">Resumo do orçamento</h2>
-                        <div className="mt-4">
-                            <p className="text-xs font-medium text-slate-500">Paciente</p>
-                            <p className="mt-1 break-words text-sm font-semibold text-slate-900">{patient?.name ?? "Nenhum paciente selecionado"}</p>
-                            <p className="mt-1 break-words text-xs text-slate-500">
-                                {budgetModels.find((option) => option.value === model)?.label ?? "Modelo não selecionado"}
-                                {" · "}
-                                {budgetUnits.find((option) => option.value === unit)?.label ?? "Unidade não selecionada"}
-                            </p>
-                        </div>
-                        <div className="mt-4 border-t border-border pt-4">
-                            <p className="text-xs font-medium text-slate-500">Valor do tratamento</p>
-                            <p className="mt-1 break-words text-2xl font-bold tracking-tight tabular-nums text-green">{currency.format(selectedModel.basePrice)}</p>
-                            <p className="mt-2 text-xs text-slate-500">Medicações e TED cobradas separadamente, conforme o modelo.</p>
-                        </div>
-                        <ul className="mt-4 space-y-2 border-t border-border pt-4 text-xs">
-                            {summaryChecks.map(({ ready, label }) => (
-                                <li key={label} className={`flex items-center gap-2 ${ready ? "text-green" : "text-slate-500"}`}>
-                                    {ready ? <CheckCircle2 size={16} className="shrink-0" aria-hidden="true" /> : <Circle size={16} className="shrink-0" aria-hidden="true" />}
-                                    <span>{label}</span>
-                                </li>
-                            ))}
-                        </ul>
-                        <button type="button" onClick={() => submitBudget("pdf")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
-                            {busy === "pdf" ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />} Gerar PDF
-                        </button>
-                        <button type="button" onClick={() => submitBudget("send")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50">
-                            {busy === "send" ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} {saved ? "Atualizar no Clinisys" : "Salvar e enviar ao Clinisys"}
-                        </button>
-                        {saved && <p role="status" className={snapshot === saved ? "mt-3 rounded-xl bg-green-soft p-3 text-sm text-green" : "mt-3 rounded-xl bg-orange-soft p-3 text-sm text-orange"}>{snapshot === saved ? "Orçamento salvo no Clinisys." : "Alterações ainda não enviadas."} O reenvio utiliza o mesmo código.</p>}
-                        {attempted && !saved && <p className="mt-3 text-xs text-slate-500">Em caso de falha, reenvie com o mesmo código para evitar duplicidade.</p>}
-                        {error && <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-                        {patient && <button type="button" disabled={!!busy} onClick={() => { if (window.confirm("Iniciar outro orçamento? As alterações não enviadas serão descartadas.")) resetBudget(); }} className="mt-4 w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Novo orçamento</button>}
+                    <aside className="min-w-0 xl:sticky xl:top-2">
+                        <Card>
+                            <h2 className="text-lg font-bold text-slate-900">Resumo do orçamento</h2>
+                            <div className="mt-4">
+                                <p className="text-xs font-medium text-slate-500">Paciente</p>
+                                <p className="mt-1 break-words text-sm font-semibold text-slate-900">{patient?.name ?? "Nenhum paciente selecionado"}</p>
+                                <p className="mt-1 break-words text-xs text-slate-500">
+                                    {budgetModels.find((option) => option.value === model)?.label ?? "Modelo não selecionado"}
+                                    {" · "}
+                                    {budgetUnits.find((option) => option.value === unit)?.label ?? "Unidade não selecionada"}
+                                </p>
+                            </div>
+                            <div className="mt-4">
+                                <p className="text-xs font-medium text-slate-500">Valor do tratamento</p>
+                                <p className="mt-1 break-words text-2xl font-bold tracking-tight tabular-nums text-green">{currency.format(selectedModel.basePrice)}</p>
+                            </div>
+                            <ul className="mt-4 space-y-2 text-xs">
+                                {summaryChecks.map(({ ready, label }) => (
+                                    <li key={label} className={`flex items-center gap-2 ${ready ? "text-green" : "text-slate-500"}`}>
+                                        {ready ? <CheckCircle2 size={16} className="shrink-0" aria-hidden="true" /> : <Circle size={16} className="shrink-0" aria-hidden="true" />}
+                                        <span>{label}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                            <button type="button" onClick={() => submitBudget("pdf")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                                {busy === "pdf" ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />} Gerar PDF
+                            </button>
+                            <button type="button" onClick={() => submitBudget("send")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50">
+                                {busy === "send" ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} {saved ? "Atualizar no Clinisys" : "Salvar e enviar ao Clinisys"}
+                            </button>
+                            {saved && <p role="status" className={snapshot === saved ? "mt-3 rounded-xl bg-green-soft p-3 text-sm text-green" : "mt-3 rounded-xl bg-orange-soft p-3 text-sm text-orange"}>{snapshot === saved ? "Orçamento salvo no Clinisys." : "Alterações ainda não enviadas."} O reenvio utiliza o mesmo código.</p>}
+                            {attempted && !saved && <p className="mt-3 text-xs text-slate-500">Em caso de falha, reenvie com o mesmo código para evitar duplicidade.</p>}
+                            {error && <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+                            {patient && <button type="button" disabled={!!busy} onClick={() => { if (window.confirm("Iniciar outro orçamento? As alterações não enviadas serão descartadas.")) resetBudget(); }} className="mt-4 w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Novo orçamento</button>}
+                        </Card>
                     </aside>
                 </form>
                 <Modal open={previewOpen} onClose={() => setPreviewOpen(false)} ariaLabelledBy="orcamentos-pdf-title">
