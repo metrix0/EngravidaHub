@@ -363,9 +363,6 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                             <button type="button" onClick={() => submitBudget("pdf")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                                 {busy === "pdf" ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />} Gerar PDF
                             </button>
-                        </Card>
-                        <Card>
-                            <h2 className="text-lg font-bold text-slate-900">Integração Clinisys</h2>
                             <button type="button" onClick={() => submitBudget("send")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50">
                                 {busy === "send" ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} {saved ? "Atualizar no Clinisys" : "Salvar e enviar ao Clinisys"}
                             </button>
