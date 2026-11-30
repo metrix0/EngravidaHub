@@ -80,6 +80,9 @@ jobs:
       - name: User invitation regression checks
         run: node scripts/test-user-invitations.cjs
 
+      - name: Official budget PDF regression checks
+        run: node --import tsx scripts/test-orcamentos.ts
+
       - name: Build
         run: pnpm build
 

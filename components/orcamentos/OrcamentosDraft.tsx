@@ -1,64 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
     CheckCircle2,
     Circle,
     FileText,
     LoaderCircle,
-    Plus,
     Search,
     Send,
-    Trash2,
 } from "lucide-react";
 
 import Card from "@/components/ui/Card";
 import { DropdownSelect } from "@/components/ui/DropdownSelect";
 import { Modal } from "@/components/ui/Modal";
 import { formatSystemUserName } from "@/lib/users/formatSystemUserName";
-import { budgetModels, budgetSchema, budgetTotals, budgetUnits, currency, patientFilters, type BudgetPatient } from "@/lib/orcamentos/budget";
-
-type Procedure = {
-    id: number;
-    description: string;
-    quantity: string;
-    price: string;
-    discount: string;
-};
+import { budgetExpiration, budgetModels, budgetSchema, budgetUnits, currency, patientFilters, type BudgetPatient } from "@/lib/orcamentos/budget";
 
 const fieldClass =
     "h-11 w-full min-w-0 rounded-xl border border-border bg-white px-3.5 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400";
 const labelClass = "mb-2 block text-xs font-semibold text-slate-600";
-const paymentOptions = [
-    { value: "", label: "Não definido" },
-    { value: "Pix", label: "Pix" },
-    { value: "Cartão de crédito", label: "Cartão de crédito" },
-    { value: "Cartão de débito", label: "Cartão de débito" },
-    { value: "Boleto", label: "Boleto" },
-    { value: "Dinheiro", label: "Dinheiro" },
-    { value: "custom", label: "Outro / pagamento combinado" },
-];
-const installmentOptions = [
-    { value: "", label: "Não definido" },
-    { value: "À vista", label: "À vista" },
-    ...Array.from({ length: 11 }, (_, index) => {
-        const count = index + 2;
-        return { value: `${count}x`, label: `${count} parcelas` };
-    }),
-    { value: "custom", label: "Condições personalizadas" },
-];
-const emptyProcedure = (id: number): Procedure => ({
-    id,
-    description: "",
-    quantity: "1",
-    price: "",
-    discount: "",
-});
-function nonNegative(value: string) {
-    const number = Number(value);
-    return Number.isFinite(number) ? Math.max(0, number) : 0;
-}
-
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 
 export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lockedUnit: string | null; defaultResponsible: string }) {
@@ -66,28 +26,9 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     const [model, setModel] = useState("fiv");
     const [unit, setUnit] = useState(lockedUnit || "");
     const [issueDate, setIssueDate] = useState(today);
-    const [validUntil, setValidUntil] = useState("");
     const responsible = formatSystemUserName(defaultResponsible);
-    const [paymentOption, setPaymentOption] = useState("");
-    const [customPayment, setCustomPayment] = useState("");
-    const [installmentOption, setInstallmentOption] = useState("");
-    const [customInstallments, setCustomInstallments] = useState("");
-    const paymentMethod = paymentOption === "custom" ? customPayment.trim() : paymentOption;
-    const installments = installmentOption === "custom" ? customInstallments.trim() : installmentOption;
-    const customTermsReady = (paymentOption !== "custom" || !!paymentMethod) && (installmentOption !== "custom" || !!installments);
-    const [notes, setNotes] = useState("");
-    const [procedures, setProcedures] = useState<Procedure[]>([
-        emptyProcedure(1),
-    ]);
-    const nextProcedureId = useRef(2);
-
-    const totals = useMemo(() => {
-        const values = budgetTotals(procedures.map((item) => ({
-            description: item.description, quantity: nonNegative(item.quantity),
-            price: nonNegative(item.price), discount: nonNegative(item.discount),
-        })));
-        return { ...values, total: Math.max(0, values.total) };
-    }, [procedures]);
+    const selectedModel = budgetModels.find((option) => option.value === model) ?? budgetModels[0];
+    const validUntil = budgetExpiration(issueDate, selectedModel.validityDays);
 
     const [filter, setFilter] = useState("nome");
     const [patients, setPatients] = useState<BudgetPatient[]>([]);
@@ -104,27 +45,16 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     const objectUrl = useRef("");
     useEffect(() => () => { if (objectUrl.current) URL.revokeObjectURL(objectUrl.current); }, []);
 
-    const candidate = {
-        code, record: patient?.record ?? "", model, unit, issueDate, validUntil,
-        responsible, paymentMethod, installments, notes,
-        procedures: procedures.map(({ description, quantity, price, discount }) => ({
-            description, quantity: Number(quantity), price: price.trim() ? Number(price) : NaN,
-            discount: discount.trim() ? Number(discount) : 0,
-        })),
-    };
+    const candidate = { code, record: patient?.record ?? "", model, unit, issueDate, responsible };
     const snapshot = JSON.stringify(candidate);
     const fields = budgetSchema.shape;
     const patientReady = fields.record.safeParse(candidate.record).success && fields.code.safeParse(code).success;
     const identificationReady = fields.model.safeParse(model).success && fields.unit.safeParse(unit).success && fields.responsible.safeParse(responsible).success;
-    const proceduresReady = fields.procedures.safeParse(candidate.procedures).success;
-    const datesReady = fields.issueDate.safeParse(issueDate).success && fields.validUntil.safeParse(validUntil).success && (!validUntil || validUntil >= issueDate);
-    const commercialReady = customTermsReady && fields.paymentMethod.safeParse(paymentMethod).success && fields.installments.safeParse(installments).success && fields.notes.safeParse(notes).success;
+    const datesReady = fields.issueDate.safeParse(issueDate).success;
     const summaryChecks = [
         { ready: patientReady, label: patientReady ? "Paciente selecionado" : "Selecionar paciente" },
         { ready: identificationReady, label: identificationReady ? "Identificação preenchida" : "Conferir identificação e unidade" },
-        { ready: proceduresReady, label: proceduresReady ? "Procedimentos preenchidos" : "Conferir procedimentos e valores" },
-        { ready: datesReady, label: datesReady ? "Datas válidas" : "Conferir datas de emissão e validade" },
-        ...(!commercialReady ? [{ ready: false, label: "Conferir condições comerciais" }] : []),
+        { ready: datesReady, label: datesReady ? "Data válida" : "Conferir data de emissão" },
     ];
 
     async function searchPatients(source: "local" | "clinisys" = "local") {
@@ -174,13 +104,6 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         setError("");
         setUnit(lockedUnit || "");
         setIssueDate(today());
-        setValidUntil("");
-        setPaymentOption("");
-        setCustomPayment("");
-        setInstallmentOption("");
-        setCustomInstallments("");
-        setNotes("");
-        setProcedures([emptyProcedure(nextProcedureId.current++)]);
         if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
         objectUrl.current = "";
         setPdfUrl("");
@@ -190,13 +113,9 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     async function submitBudget(action: "pdf" | "send") {
         if (pending.current) return;
         setError("");
-        if (!customTermsReady) {
-            setError("Preencha as condições comerciais personalizadas ou selecione outra opção.");
-            return;
-        }
         const parsed = budgetSchema.safeParse(candidate);
         if (!parsed.success) {
-            setError("Selecione o paciente e a unidade, preencha os procedimentos e confira os valores, descontos e datas.");
+            setError("Selecione o paciente, o modelo e a unidade e confira a data de emissão.");
             return;
         }
         pending.current = true;
@@ -226,14 +145,6 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         }
     }
 
-
-    function updateProcedure(id: number, field: Exclude<keyof Procedure, "id">, value: string) {
-        setProcedures((current) =>
-            current.map((procedure) =>
-                procedure.id === id ? { ...procedure, [field]: value } : procedure,
-            ),
-        );
-    }
 
     return (
         <main className="h-full w-full overflow-y-auto bg-background px-4 py-5 md:px-8 md:py-8">
@@ -324,8 +235,8 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     <input id="orcamentos-data" type="date" disabled={!!busy} className={fieldClass} value={issueDate} onChange={(event) => setIssueDate(event.target.value)} />
                                 </div>
                                 <div>
-                                    <label htmlFor="orcamentos-validade" className={labelClass}>Validade<span className="ml-1 font-medium text-slate-400">(opcional)</span></label>
-                                    <input id="orcamentos-validade" type="date" min={issueDate} disabled={!!busy} className={fieldClass} value={validUntil} onChange={(event) => setValidUntil(event.target.value)} />
+                                    <label htmlFor="orcamentos-validade" className={labelClass}>Validade</label>
+                                    <input id="orcamentos-validade" type="date" className={fieldClass} value={validUntil} readOnly />
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label htmlFor="orcamentos-responsavel" className={labelClass}>Responsável pela emissão</label>
@@ -335,86 +246,14 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                         </Card>
 
                         <Card>
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <div>
-                                    <h2 className="text-lg font-bold text-slate-900">3. Procedimentos e valores</h2>
+                            <h2 className="text-lg font-bold text-slate-900">3. Condições do modelo oficial</h2>
+                            <div className="mt-5 rounded-xl border border-border bg-slate-50 p-4 text-sm">
+                                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
+                                    <span>{selectedModel.baseDescription}</span>
+                                    <span>{currency.format(selectedModel.basePrice)}</span>
                                 </div>
-                                <button
-                                    type="button"
-                                    disabled={!!busy || procedures.length >= 100}
-                                    onClick={() => {
-                                        const id = nextProcedureId.current++;
-                                        setProcedures((current) => [...current, emptyProcedure(id)]);
-                                    }}
-                                    className="inline-flex items-center gap-2 rounded-xl border border-border bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                                >
-                                    <Plus size={16} /> Adicionar procedimento
-                                </button>
-                            </div>
-                            <div className="mt-5 space-y-3">
-                                {procedures.map((procedure, index) => (
-                                    <div key={procedure.id} className="rounded-xl border border-border bg-slate-50/60 p-4">
-                                        <div className="mb-3 flex items-center justify-between gap-2">
-                                            <h3 className="text-sm font-semibold text-slate-700">Procedimento {index + 1}</h3>
-                                            <button type="button" title="Remover procedimento" aria-label="Remover procedimento" disabled={!!busy || procedures.length === 1} onClick={() => setProcedures((current) => current.filter((item) => item.id !== procedure.id))} className="rounded-lg p-1.5 text-slate-500 transition hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-30">
-                                                <Trash2 size={16} />
-                                            </button>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_80px_120px_120px]">
-                                            <div className="col-span-2 sm:col-span-1">
-                                                <label htmlFor={"orcamentos-procedimento-" + procedure.id} className={labelClass}>Descrição / tratamento</label>
-                                                <input id={"orcamentos-procedimento-" + procedure.id} className={fieldClass} placeholder="Descrição do procedimento" disabled={!!busy} value={procedure.description} onChange={(event) => updateProcedure(procedure.id, "description", event.target.value)} />
-                                            </div>
-                                            <div>
-                                                <label className={labelClass}>Qtd.</label>
-                                                <input aria-label={"Quantidade procedimento " + (index + 1)} type="number" min="1" step="1" disabled={!!busy} className={fieldClass} value={procedure.quantity} onChange={(event) => updateProcedure(procedure.id, "quantity", event.target.value)} />
-                                            </div>
-                                            <div>
-                                                <label className={labelClass}>Valor (R$)</label>
-                                                <input aria-label={"Valor procedimento " + (index + 1)} type="number" min="0" step="0.01" disabled={!!busy} className={fieldClass} placeholder="0,00" value={procedure.price} onChange={(event) => updateProcedure(procedure.id, "price", event.target.value)} />
-                                            </div>
-                                            <div className="col-span-2 sm:col-span-1">
-                                                <label className={labelClass}>Desconto (R$)<span className="ml-1 font-medium text-slate-400">(opcional)</span></label>
-                                                <input aria-label={"Desconto procedimento " + (index + 1)} type="number" min="0" step="0.01" disabled={!!busy} className={fieldClass} placeholder="0,00" value={procedure.discount} onChange={(event) => updateProcedure(procedure.id, "discount", event.target.value)} />
-                                            </div>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                            <div className="mt-5 ml-auto max-w-sm space-y-2 border-t border-border pt-4 text-sm">
-                                <div className="flex justify-between text-slate-500"><span>Subtotal</span><span>{currency.format(totals.gross)}</span></div>
-                                <div className="flex justify-between text-slate-500"><span>Descontos</span><span>− {currency.format(totals.discounts)}</span></div>
-                                <div className="flex justify-between border-t border-border pt-3 font-bold text-slate-900"><span>Total</span><span className="text-lg">{currency.format(totals.total)}</span></div>
-                            </div>
-                        </Card>
-
-                        <Card>
-                            <h2 className="text-lg font-bold text-slate-900">4. Condições comerciais</h2>
-                            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                                <div>
-                                    <label className={labelClass}>Forma de pagamento<span className="ml-1 font-medium text-slate-400">(opcional)</span></label>
-                                    <DropdownSelect value={paymentOption} onChange={(value) => { setPaymentOption(value); setCustomPayment(""); }} options={paymentOptions} disabled={!!busy} widthClassName="w-full" dynamic />
-                                    {paymentOption === "custom" && (
-                                        <div className="mt-3">
-                                            <label htmlFor="orcamentos-pagamento" className={labelClass}>Detalhar pagamento</label>
-                                            <input id="orcamentos-pagamento" className={fieldClass} placeholder="Ex.: entrada via Pix + cartão" maxLength={200} disabled={!!busy} value={customPayment} onChange={(event) => setCustomPayment(event.target.value)} />
-                                        </div>
-                                    )}
-                                </div>
-                                <div>
-                                    <label className={labelClass}>Parcelamento<span className="ml-1 font-medium text-slate-400">(opcional)</span></label>
-                                    <DropdownSelect value={installmentOption} onChange={(value) => { setInstallmentOption(value); setCustomInstallments(""); }} options={installmentOptions} disabled={!!busy} widthClassName="w-full" dynamic />
-                                    {installmentOption === "custom" && (
-                                        <div className="mt-3">
-                                            <label htmlFor="orcamentos-parcelamento" className={labelClass}>Detalhar parcelamento</label>
-                                            <input id="orcamentos-parcelamento" className={fieldClass} placeholder="Ex.: entrada + 6 parcelas, juros negociados" maxLength={200} disabled={!!busy} value={customInstallments} onChange={(event) => setCustomInstallments(event.target.value)} />
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="sm:col-span-2">
-                                    <label htmlFor="orcamentos-observacoes" className={labelClass}>Observações<span className="ml-1 font-medium text-slate-400">(opcional)</span></label>
-                                    <textarea id="orcamentos-observacoes" rows={4} className="w-full rounded-xl border border-border bg-white px-3.5 py-3 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400" placeholder="Ex.: condições negociadas, juros, prazos ou informações adicionais" maxLength={4000} disabled={!!busy} value={notes} onChange={(event) => setNotes(event.target.value)} />
-                                </div>
+                                <p className="mt-3 text-slate-600">{selectedModel.conditions}</p>
+                                <p className="mt-2 text-xs text-slate-500">Os valores, a validade e as condições são definidos pelo PDF oficial do modelo.</p>
                             </div>
                         </Card>
                     </div>
@@ -431,13 +270,10 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     {budgetUnits.find((option) => option.value === unit)?.label ?? "Unidade não selecionada"}
                                 </p>
                             </div>
-                            <div className="mt-4 space-y-2 border-t border-border pt-4 text-sm">
-                                <div className="flex justify-between gap-2 text-slate-500"><span>Subtotal</span><span className="text-right tabular-nums">{currency.format(totals.gross)}</span></div>
-                                <div className="flex justify-between gap-2 text-slate-500"><span>Descontos</span><span className="text-right tabular-nums">− {currency.format(totals.discounts)}</span></div>
-                                <div className="border-t border-border pt-3">
-                                    <p className="text-xs font-medium text-slate-500">Valor total</p>
-                                    <p className="mt-1 break-words text-2xl font-bold tracking-tight tabular-nums text-green">{currency.format(totals.total)}</p>
-                                </div>
+                            <div className="mt-4 border-t border-border pt-4">
+                                <p className="text-xs font-medium text-slate-500">Valor do tratamento</p>
+                                <p className="mt-1 break-words text-2xl font-bold tracking-tight tabular-nums text-green">{currency.format(selectedModel.basePrice)}</p>
+                                <p className="mt-2 text-xs text-slate-500">Medicações e TED cobradas separadamente, conforme o modelo.</p>
                             </div>
                             <ul className="mt-4 space-y-2 border-t border-border pt-4 text-xs">
                                 {summaryChecks.map(({ ready, label }) => (
@@ -446,7 +282,6 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                         <span>{label}</span>
                                     </li>
                                 ))}
-                                {!validUntil && <li className="pl-6 text-slate-500">Validade não definida (opcional)</li>}
                             </ul>
                             <button type="button" onClick={() => submitBudget("pdf")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                                 {busy === "pdf" ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />} Gerar PDF
