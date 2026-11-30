@@ -40,6 +40,7 @@ export async function ingestClinisysPatients(rows: RegistryPatient[]) {
     return data as { processed: number; linked: number; created_clients: number };
 }
 
+// The database RPC reads the canonical Hub clients, including their Clinisys record identifiers.
 export async function searchLocalPatients(filter: string, term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
     const { data, error } = await supabase.rpc("search_clinisys_patients", { p_filter: filter, p_term: term, p_unit: lockedUnit });
     if (error) throw new Error("Falha ao consultar cadastros locais (" + error.code + ").");
@@ -62,24 +63,7 @@ function uniquePatients(rows: BudgetPatient[]) {
 
 export async function searchAllLocalPatients(term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
     const results = await Promise.all(patientSearchQueries(term).map(query => searchLocalPatients(query.filter, query.term, lockedUnit)));
-    const matches = uniquePatients(results.flat());
-    if (!matches.length) return matches;
-    let detailsQuery = supabase.from("clinisys_patients")
-        .select("record,unit_code,phone,email,registered_on")
-        .in("record", matches.map(row => Number(row.record)));
-    if (lockedUnit !== null) detailsQuery = detailsQuery.eq("unit_code", lockedUnit);
-    const { data, error } = await detailsQuery;
-    if (error) {
-        console.warn("Falha ao consultar detalhes dos pacientes Clinisys (" + error.code + ").");
-        return matches;
-    }
-    const details = new Map((data ?? []).map(row => [Number(row.record), row]));
-    return matches.map(row => {
-        const detail = details.get(Number(row.record));
-        return detail?.unit_code === row.unit ? {
-            ...row, phone: detail.phone, email: detail.email, registeredOn: detail.registered_on,
-        } : row;
-    });
+    return uniquePatients(results.flat());
 }
 
 export async function searchClinisysPatients(term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
