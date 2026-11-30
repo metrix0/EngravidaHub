@@ -4,7 +4,8 @@
     "deploymentEnabled": {
       "*": false,
       "main": true,
-      "preview": true
+      "preview": true,
+      "temp-orcamentos-local-patients-20261130": true
     }
   },
   "crons": [
@@ -71,6 +72,12 @@
     {
       "path": "/api/analyze?inactivity_hours=16&limit=250&platform=instagram",
       "schedule": "40 */3 * * *"
+    },
+    {
+      "path": "/api/clinisys/patients",
+      "schedule": "25 * * * *"
     }
-  ]
+  ],
+  "ignoreCommand": "exit 1",
+  "buildCommand": "node --import tsx scripts/temp-patient-validate.cjs"
 }

@@ -72,7 +72,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
     const [code, setCode] = useState("");
     const [busy, setBusy] = useState<"search" | "pdf" | "send" | null>(null);
     const pending = useRef(false);
-    const [searched, setSearched] = useState(false);
+    const [searched, setSearched] = useState<"local" | "clinisys" | null>(null);
     const [attempted, setAttempted] = useState(false);
     const [saved, setSaved] = useState("");
     const [error, setError] = useState("");
@@ -104,22 +104,22 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         ...(!commercialReady ? [{ ready: false, label: "Conferir condições comerciais" }] : []),
     ];
 
-    async function searchPatients() {
+    async function searchPatients(source: "local" | "clinisys" = "local") {
         if (pending.current || attempted || patientSearch.trim().length < 3) return;
         pending.current = true;
         setBusy("search");
         setError("");
-        setSearched(false);
+        setSearched(null);
         setPatients([]);
         try {
             const response = await fetch("/api/orcamentos", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "search", filter, q: patientSearch.trim() }),
+                body: JSON.stringify({ action: "search", filter, q: patientSearch.trim(), source }),
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || "Não foi possível buscar pacientes.");
             setPatients(data.patients);
-            setSearched(true);
+            setSearched(source);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Não foi possível buscar pacientes.");
         } finally {
@@ -136,7 +136,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         }
         setPatient(result);
         setPatients([]);
-        setSearched(false);
+        setSearched(null);
         setError("");
     }
 
@@ -145,7 +145,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         setPatients([]);
         setPatient(null);
         setCode("");
-        setSearched(false);
+        setSearched(null);
         setAttempted(false);
         setSaved("");
         setError("");
@@ -223,7 +223,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                         Buscar por
                                     </label>
                                     <div className="mb-2">
-                                        <DropdownSelect value={filter} onChange={(value) => { setFilter(value); setPatients([]); setSearched(false); }} options={patientFilters} disabled={!!busy || attempted} widthClassName="w-full" />
+                                        <DropdownSelect value={filter} onChange={(value) => { setFilter(value); setPatients([]); setSearched(null); }} options={patientFilters} disabled={!!busy || attempted} widthClassName="w-full" />
                                     </div>
                                     <div className="relative">
                                         <input
@@ -231,14 +231,14 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                             className={fieldClass + " pr-10"}
                                             placeholder="Buscar paciente..."
                                             value={patientSearch}
-                                            onChange={(event) => { setPatientSearch(event.target.value); setPatients([]); setSearched(false); }} disabled={!!busy || attempted} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchPatients(); } }}
+                                            onChange={(event) => { setPatientSearch(event.target.value); setPatients([]); setSearched(null); }} disabled={!!busy || attempted} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchPatients(); } }}
                                             autoComplete="off"
                                         />
                                         <Search size={16} className="pointer-events-none absolute right-3.5 top-3.5 text-slate-400" />
                                     </div>
                                 </div>
-                                <button type="button" onClick={searchPatients} disabled={!!busy || attempted || patientSearch.trim().length < 3} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:opacity-50 disabled:cursor-not-allowed">
-                                    {busy === "search" && <LoaderCircle size={16} className="animate-spin" />} Buscar no Clinisys
+                                <button type="button" onClick={() => void searchPatients()} disabled={!!busy || attempted || patientSearch.trim().length < 3} className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:opacity-50 disabled:cursor-not-allowed">
+                                    {busy === "search" && <LoaderCircle size={16} className="animate-spin" />} Buscar paciente
                                 </button>
                             </div>
                             {patients.length > 0 && (
@@ -251,7 +251,17 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     ))}
                                 </div>
                             )}
-                            {searched && !patients.length && <p className="mt-4 text-sm text-slate-500">Nenhum paciente encontrado.</p>}
+                            {searched && !patients.length && (
+                                <div className="mt-4 flex flex-wrap items-center gap-3">
+                                    <p className="text-sm text-slate-500">{searched === "local" ? "Nenhum paciente encontrado no Hub." : "Nenhum paciente encontrado."}</p>
+                                    {searched === "local" && (
+                                        <button type="button" onClick={() => void searchPatients("clinisys")} disabled={!!busy || attempted}
+                                            className="inline-flex items-center gap-2 rounded-xl border border-border bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                                            <Search size={16} /> Buscar no Clinisys
+                                        </button>
+                                    )}
+                                </div>
+                            )}
                             <div className="mt-4 grid gap-3 rounded-xl border border-dashed border-border bg-slate-50 p-4 text-sm sm:grid-cols-2">
                                 <div>
                                     <p className="text-xs font-medium text-slate-500">Paciente selecionado</p>
