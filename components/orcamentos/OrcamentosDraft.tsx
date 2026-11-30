@@ -390,7 +390,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     <textarea id="orcamentos-observacoes" rows={4} className="w-full rounded-xl border border-border bg-white px-3.5 py-3 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400" placeholder="Ex.: condições negociadas, juros, prazos ou informações adicionais" maxLength={4000} disabled={!!busy} value={notes} onChange={(event) => setNotes(event.target.value)} />
                                 </div>
                                 <div className="sm:col-span-2 flex justify-end">
-                                    <button type="button" onClick={() => resetCommercialFields(selectedModel)} disabled={!!busy} className="text-xs font-semibold text-brand hover:underline disabled:opacity-50">Restaurar padrão do modelo</button>
+                                    <button type="button" onClick={() => resetCommercialFields(selectedModel)} disabled={!!busy} className="cursor-pointer text-xs font-semibold text-brand hover:underline disabled:opacity-50 disabled:cursor-not-allowed">Restaurar padrão do modelo</button>
                                 </div>
                             </div>
                         </section>
@@ -420,10 +420,10 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     </li>
                                 ))}
                             </ul>
-                            <button type="button" onClick={() => submitBudget("pdf")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
+                            <button type="button" onClick={() => submitBudget("pdf")} disabled={!!busy || !patient} className="cursor-pointer mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                                 {busy === "pdf" ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />} Gerar PDF
                             </button>
-                            <button type="button" onClick={() => submitBudget("send")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50">
+                            <button type="button" onClick={() => submitBudget("send")} disabled={!!busy || !patient} className="cursor-pointer mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50">
                                 {busy === "send" ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />} {saved ? "Atualizar no Clinisys" : "Salvar e enviar ao Clinisys"}
                             </button>
                             {saved && <p role="status" className={snapshot === saved ? "mt-3 rounded-xl bg-green-soft p-3 text-sm text-green" : "mt-3 rounded-xl bg-orange-soft p-3 text-sm text-orange"}>{snapshot === saved ? "Orçamento salvo no Clinisys." : "Alterações ainda não enviadas."} O reenvio utiliza o mesmo código.</p>}
@@ -437,7 +437,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                         >
                             <div className="min-h-0 overflow-hidden">
                                 <div className="pt-4">
-                                    <button type="button" disabled={!!busy || !patient} onClick={() => { if (window.confirm("Iniciar outro orçamento? As alterações não enviadas serão descartadas.")) resetBudget(); }} className="w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Novo orçamento</button>
+                                    <button type="button" disabled={!!busy || !patient} onClick={() => { if (window.confirm("Iniciar outro orçamento? As alterações não enviadas serão descartadas.")) resetBudget(); }} className="cursor-pointer w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">Novo orçamento</button>
                                 </div>
                             </div>
                         </div>
@@ -447,7 +447,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                     <div className="flex h-full flex-col gap-4 p-4 md:p-6">
                         <div className="flex flex-wrap items-center gap-3 pr-10">
                             <h2 id="orcamentos-pdf-title" className="text-lg font-bold text-slate-900">PDF do orçamento</h2>
-                            {pdfUrl && <a href={pdfUrl} download={code + ".pdf"} className="rounded-xl border border-border px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Baixar PDF</a>}
+                            {pdfUrl && <a href={pdfUrl} download={code + ".pdf"} className="cursor-pointer rounded-xl border border-border px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Baixar PDF</a>}
                         </div>
                         {pdfUrl && <iframe title="PDF do orçamento" src={pdfUrl} className="min-h-0 flex-1 rounded-xl border border-border" />}
                     </div>
