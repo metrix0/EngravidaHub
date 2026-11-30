@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+    CheckCircle2,
+    Circle,
     FileText,
     LoaderCircle,
     Plus,
@@ -88,6 +90,19 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
         })),
     };
     const snapshot = JSON.stringify(candidate);
+    const fields = budgetSchema.shape;
+    const patientReady = fields.record.safeParse(candidate.record).success && fields.code.safeParse(code).success;
+    const identificationReady = fields.model.safeParse(model).success && fields.unit.safeParse(unit).success && fields.responsible.safeParse(responsible).success;
+    const proceduresReady = fields.procedures.safeParse(candidate.procedures).success;
+    const datesReady = fields.issueDate.safeParse(issueDate).success && fields.validUntil.safeParse(validUntil).success && (!validUntil || validUntil >= issueDate);
+    const commercialReady = fields.paymentMethod.safeParse(paymentMethod).success && fields.installments.safeParse(installments).success && fields.notes.safeParse(notes).success;
+    const summaryChecks = [
+        { ready: patientReady, label: patientReady ? "Paciente selecionado" : "Selecionar paciente" },
+        { ready: identificationReady, label: identificationReady ? "Identificação preenchida" : "Conferir identificação e unidade" },
+        { ready: proceduresReady, label: proceduresReady ? "Procedimentos preenchidos" : "Conferir procedimentos e valores" },
+        { ready: datesReady, label: datesReady ? "Datas válidas" : "Conferir datas de emissão e validade" },
+        ...(!commercialReady ? [{ ready: false, label: "Conferir condições comerciais" }] : []),
+    ];
 
     async function searchPatients() {
         if (pending.current || attempted || patientSearch.trim().length < 3) return;
@@ -355,11 +370,33 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
 
                     <div className="min-w-0 space-y-6 xl:sticky xl:top-2">
                         <Card>
-                            <h2 className="text-lg font-bold text-slate-900">Documento</h2>
-                            <div className="mt-4 flex min-h-44 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-slate-50 p-5 text-center">
-                                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-soft text-brand"><FileText size={24} /></span>
-                                <p className="mt-3 text-sm font-semibold text-slate-700">PDF do orçamento</p>
+                            <h2 className="text-lg font-bold text-slate-900">Resumo do orçamento</h2>
+                            <div className="mt-4">
+                                <p className="text-xs font-medium text-slate-500">Paciente</p>
+                                <p className="mt-1 break-words text-sm font-semibold text-slate-900">{patient?.name ?? "Nenhum paciente selecionado"}</p>
+                                <p className="mt-1 break-words text-xs text-slate-500">
+                                    {budgetModels.find((option) => option.value === model)?.label ?? "Modelo não selecionado"}
+                                    {" · "}
+                                    {budgetUnits.find((option) => option.value === unit)?.label ?? "Unidade não selecionada"}
+                                </p>
                             </div>
+                            <div className="mt-4 space-y-2 border-t border-border pt-4 text-sm">
+                                <div className="flex justify-between gap-2 text-slate-500"><span>Subtotal</span><span className="text-right tabular-nums">{currency.format(totals.gross)}</span></div>
+                                <div className="flex justify-between gap-2 text-slate-500"><span>Descontos</span><span className="text-right tabular-nums">− {currency.format(totals.discounts)}</span></div>
+                                <div className="border-t border-border pt-3">
+                                    <p className="text-xs font-medium text-slate-500">Valor total</p>
+                                    <p className="mt-1 break-words text-2xl font-bold tracking-tight tabular-nums text-green">{currency.format(totals.total)}</p>
+                                </div>
+                            </div>
+                            <ul className="mt-4 space-y-2 border-t border-border pt-4 text-xs">
+                                {summaryChecks.map(({ ready, label }) => (
+                                    <li key={label} className={`flex items-center gap-2 ${ready ? "text-green" : "text-slate-500"}`}>
+                                        {ready ? <CheckCircle2 size={16} className="shrink-0" aria-hidden="true" /> : <Circle size={16} className="shrink-0" aria-hidden="true" />}
+                                        <span>{label}</span>
+                                    </li>
+                                ))}
+                                {!validUntil && <li className="pl-6 text-slate-500">Validade não definida (opcional)</li>}
+                            </ul>
                             <button type="button" onClick={() => submitBudget("pdf")} disabled={!!busy || !patient} className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
                                 {busy === "pdf" ? <LoaderCircle size={16} className="animate-spin" /> : <FileText size={16} />} Gerar PDF
                             </button>
