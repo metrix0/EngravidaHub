@@ -247,9 +247,8 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
 
                 <form onSubmit={(event) => event.preventDefault()} className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
                     <div className="min-w-0 space-y-6">
-                        <section>
-                            <h2 className="text-lg font-bold text-slate-900">Paciente</h2>
-                            <div className="mt-5">
+                        <section aria-label="Paciente">
+                            <div>
                                 <DropdownSelect
                                     value={patient?.record ?? ""}
                                     onChange={(value) => {
@@ -292,9 +291,8 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                             </div>}
                         </section>
 
-                        <section className="pt-6">
-                            <h2 className="text-lg font-bold text-slate-900">Modelo e identificação</h2>
-                            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                        <section aria-label="Modelo e identificação">
+                            <div className="grid gap-4 sm:grid-cols-2">
                                 <div className="sm:col-span-2">
                                     <label className={labelClass}>Modelo de orçamento</label>
                                     <DropdownSelect
@@ -323,9 +321,8 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                             </div>
                         </section>
 
-                        <section className="pt-6">
-                            <h2 className="text-lg font-bold text-slate-900">Condições comerciais</h2>
-                            <div className="mt-5 text-sm">
+                        <section aria-label="Condições comerciais">
+                            <div className="text-sm">
                                 <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
                                     <span>{selectedModel.baseDescription}</span>
                                     <span>{currency.format(selectedModel.basePrice)}</span>
