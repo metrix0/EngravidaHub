@@ -12,6 +12,7 @@ import {
 
 import { InitialsAvatar } from "@/components/conversations/InitialsAvatar";
 import Card from "@/components/ui/Card";
+import { CalendarDatePicker } from "@/components/ui/CalendarDatePicker";
 import { DropdownSelect } from "@/components/ui/DropdownSelect";
 import { Modal } from "@/components/ui/Modal";
 import { formatSystemUserName } from "@/lib/users/formatSystemUserName";
@@ -265,6 +266,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                     <div className="min-w-0 space-y-6">
                         <section aria-label="Paciente">
                             <div>
+                                <span className={labelClass}>Paciente</span>
                                 <DropdownSelect
                                     value={patient?.record ?? ""}
                                     onChange={(value) => {
@@ -296,7 +298,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                 {searchError && <p className="mt-2 text-xs text-red-600">{searchError}</p>}
                             </div>
                             {patient && (
-                                <div key={patient.record} className="mt-4 animate-modal-pop space-y-3 text-sm motion-reduce:!animate-none">
+                                <Card key={patient.record} className="mt-4 animate-modal-pop space-y-3 text-sm motion-reduce:!animate-none">
                                     <div className="flex min-w-0 items-center gap-3">
                                         <InitialsAvatar name={patientDisplayName(patient.name)} conversationState={null} />
                                         <div className="min-w-0">
@@ -318,7 +320,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                             </div>
                                         ))}
                                     </dl>
-                                </div>
+                                </Card>
                             )}
                         </section>
 
@@ -338,12 +340,12 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     <DropdownSelect value={unit} onChange={setUnit} options={budgetUnits.filter((option) => !lockedUnit || option.value === lockedUnit)} placeholder="Selecionar unidade" disabled={!!busy || lockedUnit !== null} widthClassName="w-full" />
                                 </div>
                                 <div>
-                                    <label htmlFor="orcamentos-data" className={labelClass}>Data de emissão</label>
-                                    <input id="orcamentos-data" type="date" disabled={!!busy} className={fieldClass} value={issueDate} onChange={(event) => setIssueDate(event.target.value)} />
+                                    <span className={labelClass}>Data de emissão</span>
+                                    <CalendarDatePicker value={issueDate} onChange={setIssueDate} disabled={!!busy} />
                                 </div>
                                 <div>
-                                    <label htmlFor="orcamentos-validade" className={labelClass}>Validade</label>
-                                    <input id="orcamentos-validade" type="date" className={fieldClass} value={validUntil} readOnly />
+                                    <span className={labelClass}>Validade</span>
+                                    <CalendarDatePicker value={validUntil} onChange={() => {}} disabled clearable={false} align="right" />
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label htmlFor="orcamentos-responsavel" className={labelClass}>Responsável pela emissão</label>
