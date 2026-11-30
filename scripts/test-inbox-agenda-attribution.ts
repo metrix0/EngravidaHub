@@ -2,6 +2,47 @@ import assert from "node:assert/strict";
 import { scheduleSourcePatch } from "../lib/schedules/reconcileScheduleSource";
 import { inferTunnelFromAnalysis, inferTunnelFromReferrals, inferTunnelFromTracking, isMissingTunnel, validateTunnelAttribution } from "../lib/analysis/tunnelAttribution";
 import { buildOperationalAgenda, type OperationalAgenda } from "../lib/scheduling/operationalAgenda";
+import type { RaRule, RaRules } from "../lib/scheduling/raAvailability";
+const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+const times = (from: string, last: string, step: number) => Array.from({ length: Math.floor((minutes(last) - minutes(from)) / step) + 1 }, (_, index) => { const minute = minutes(from) + index * step; return String(Math.floor(minute / 60)).padStart(2, "0") + ":" + String(minute % 60).padStart(2, "0"); });
+const rule = (duration: number, days: RaRule["days"], quotas?: RaRule["quotas"]): RaRule => ({ duration, days, quotas });
+const raRules: RaRules = {
+    "sao paulo": {
+        "barbara tavares": rule(45, { 2: times("14:00", "16:15", 45), 3: [...times("08:00", "11:00", 45), ...times("13:00", "16:00", 45)], 4: times("08:00", "11:00", 45), 6: times("08:00", "11:00", 45) }),
+        "carolina yumi": rule(30, { 1: times("08:00", "11:30", 30), 3: times("13:00", "15:00", 30), 4: times("08:00", "11:30", 30), 6: times("08:00", "11:30", 30) }),
+        // The source has contradictory Monday period text; use the explicitly listed starts.
+        "mariana coelho": rule(45, { 1: times("13:00", "16:00", 45), 4: times("08:00", "11:00", 45), 5: times("08:00", "11:45", 45), 6: times("08:00", "11:00", 45) }),
+        "thais manzione": rule(30, { 1: times("13:00", "16:30", 30), 6: times("08:00", "11:30", 30) }),
+    },
+    "brasilia": {
+    },
+    "rio de janeiro": {
+    },
+    "salvador": {
+        "joventina de oliveira araujo": rule(45, { 1: times("10:00", "11:30", 45), 2: times("09:00", "11:15", 45), 3: [...times("10:00", "11:30", 45), ...times("14:00", "16:15", 45)], 5: [...times("10:00", "11:30", 45), ...times("14:00", "16:15", 45)] }),
+    },
+    "campinas": {
+        "fabio padilla": rule(30, { 1: times("14:30", "17:30", 30), 3: [...times("10:00", "11:30", 30), ...times("14:00", "16:30", 30)], 4: times("15:00", "16:30", 30), 5: times("15:00", "16:30", 30) }, { 1: { afternoon: 1 }, 3: { morning: 2, afternoon: 2 }, 4: { afternoon: 1 }, 5: { afternoon: 1 } }),
+    },
+    "manaus": {
+        "mariana coelho": rule(45, { 1: times("13:00", "16:00", 45) }),
+        "paula nunes": rule(45, { 2: [...times("08:00", "10:15", 45), "13:00"] }),
+    },
+    "juiz de fora": {
+        "leila lamas": rule(45, { 1: times("09:00", "11:15", 45), 3: [...times("09:00", "11:15", 45), ...times("14:00", "16:15", 45)], 4: times("09:00", "11:15", 45) }),
+    },
+    "bauru": {
+        "paula nunes": rule(45, { 1: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 2: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 3: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 4: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 5: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)] }),
+    },
+    "vitoria": {
+        "brenda battestin": rule(45, { 2: times("09:30", "11:00", 45), 4: times("14:15", "15:45", 45), 5: times("09:30", "11:00", 45) }),
+        "bruna mendes": rule(45, { 1: times("09:45", "11:15", 45), 3: times("10:00", "10:45", 45), 4: times("10:00", "10:45", 45) }),
+    },
+    "belo horizonte": {
+    },
+};
+
+
 
 assert.equal(inferTunnelFromTracking("[Direct] - BR - Congelamento - 20260713"), "Congelamento");
 assert.equal(inferTunnelFromTracking("[Direct] - BR - LGBTQIA+ Vídeo 1"), "LGBT");
@@ -49,7 +90,7 @@ const agenda: OperationalAgenda = {
     timezone: "America/Sao_Paulo", slot_duration_minutes: 15, procedures: [{ id: "rh", name: "1ª Avaliação de Reprodução Humana - presencial" }], exceptions: [], blocks: [],
     working_hours: [{ daysOfWeek: [1, 2, 3, 5], startsAt: "07:30", endsAt: "17:30", validFrom: "2026-01-01", validUntil: null }],
 };
-const input = { agendas: [agenda], appointments: [], start: "2026-11-16", end: "2026-11-23", reportDate: "2026-11-16", now: Date.parse("2026-11-16T06:00:00-03:00"), includeHistory: false };
+const input = { raRules, agendas: [agenda], appointments: [], start: "2026-11-16", end: "2026-11-23", reportDate: "2026-11-16", now: Date.parse("2026-11-16T06:00:00-03:00"), includeHistory: false };
 const calendar = buildOperationalAgenda(input);
 assert.equal(calendar.availability[0].firstDate, "2026-11-16");
 const liveAgenda = { ...agenda, availability_snapshot: {

@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { LoaderCircle, PencilLine, Plus, Trash2 } from "lucide-react";
 import { DataTable, Modal, Pagination, SearchFilter, SidePanel, Skeleton, type DataTableColumn } from "@/components";
+import RaFilterSettings from "@/components/inbox/RaFilterSettings";
 import type { PrewrittenMessage } from "@/components/inbox/InboxPrewrittenMessagesController";
 
 const PAGE_SIZE = 20;
@@ -149,6 +150,7 @@ export default function ConfiguracoesInboxPage() {
                         )}
                     </>
                 )}
+                <RaFilterSettings />
             </section>
 
             <Modal open={editing !== null} onClose={() => { if (!saving) setEditing(null); }} width={640} height="auto" maxHeight="82vh" ariaLabelledBy="inbox-template-modal-title">

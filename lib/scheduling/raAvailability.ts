@@ -1,7 +1,7 @@
 import type { AgendaFreeSlot } from "@/lib/scheduling/operationalAgenda";
 import type { SchedulingDoctorOption, SchedulingUnitOption } from "@/types/scheduling";
 
-type RaRule = {
+export type RaRule = {
     duration: number;
     days: Partial<Record<number, string[]>>;
     quotas?: Partial<Record<number, { morning?: number; afternoon?: number }>>;
@@ -15,67 +15,17 @@ const times = (from: string, last: string, step: number) => {
     }
     return values;
 };
-const rule = (duration: number, days: RaRule["days"], quotas?: RaRule["quotas"]): RaRule => ({ duration, days, quotas });
-const normalize = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, " ").replace(/^dr(?:a)?\.?\s+/, "");
+export type RaRules = Record<string, Record<string, RaRule>>;
+export const normalizeRaName = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, " ").replace(/^dr(?:a)?\.?\s+/, "");
 
 // These are permitted consultation START times, not full CliniSYS opening hours.
 // Quinzenal and "conforme escala" dates remain governed by actual CliniSYS availability.
-const RA_RULES: Record<string, Record<string, RaRule>> = {
-    "sao paulo": {
-        "barbara tavares": rule(45, { 2: times("14:00", "16:15", 45), 3: [...times("08:00", "11:00", 45), ...times("13:00", "16:00", 45)], 4: times("08:00", "11:00", 45), 6: times("08:00", "11:00", 45) }),
-        "carolina yumi": rule(30, { 1: times("08:00", "11:30", 30), 3: times("13:00", "15:00", 30), 4: times("08:00", "11:30", 30), 6: times("08:00", "11:30", 30) }),
-        "laura beatriz": rule(45, { 2: [...times("08:00", "11:00", 45), ...times("13:00", "16:00", 45)], 3: times("14:00", "16:15", 45), 4: times("14:00", "16:15", 45), 6: times("08:00", "11:00", 45) }),
-        // The source has contradictory Monday period text; use the explicitly listed starts.
-        "mariana coelho": rule(45, { 1: times("13:00", "16:00", 45), 4: times("08:00", "11:00", 45), 5: times("08:00", "11:45", 45), 6: times("08:00", "11:00", 45) }),
-        "thais manzione": rule(30, { 1: times("13:00", "16:30", 30), 6: times("08:00", "11:30", 30) }),
-    },
-    "brasilia": {
-        "kelma siqueira": rule(45, { 2: [...times("08:00", "11:00", 45), ...times("13:00", "16:00", 45)], 6: times("08:00", "11:00", 45) }),
-        "gisele bussinger": rule(45, { 5: times("08:00", "11:00", 45), 6: times("08:00", "11:00", 45) }),
-        "larissa miranda": rule(45, { 1: times("08:00", "11:00", 45), 2: times("08:00", "11:00", 45), 3: times("08:00", "11:00", 45), 4: times("08:00", "11:00", 45), 5: times("08:00", "11:00", 45), 6: times("08:00", "11:00", 45) }),
-        "mayane siqueira": rule(45, { 1: [...times("08:00", "11:00", 45), ...times("13:00", "16:00", 45)], 6: times("08:00", "11:00", 45) }),
-    },
-    "rio de janeiro": {
-        "daphne usiglio": rule(45, { 1: [...times("09:00", "11:15", 45), "14:00", "14:45"], 2: [...times("09:00", "11:15", 45), "14:00", "14:45"], 3: [...times("09:00", "11:15", 45), "14:00", "14:45"] }),
-        "teresa alves": rule(45, { 3: [...times("09:00", "11:15", 45), "14:00"], 4: [...times("09:00", "11:15", 45), ...times("14:00", "15:30", 45)], 5: [...times("09:00", "11:15", 45), ...times("14:00", "15:30", 45)], 6: times("09:00", "11:15", 45) }),
-        "marcos paulo": rule(45, { 1: [...times("09:00", "11:15", 45), ...times("14:00", "16:15", 45)], 2: [...times("09:00", "11:15", 45), ...times("14:00", "15:30", 45)], 4: [...times("09:00", "11:15", 45), ...times("14:00", "16:15", 45)], 5: [...times("09:00", "11:15", 45), "14:00", "14:45"], 6: times("09:00", "11:15", 45) }),
-    },
-    "salvador": {
-        "amanda cutalo": rule(45, { 1: times("08:00", "11:00", 45), 3: times("09:00", "11:15", 45), 4: times("09:00", "11:15", 45) }),
-        "joventina de oliveira araujo": rule(45, { 1: times("10:00", "11:30", 45), 2: times("09:00", "11:15", 45), 3: [...times("10:00", "11:30", 45), ...times("14:00", "16:15", 45)], 5: [...times("10:00", "11:30", 45), ...times("14:00", "16:15", 45)] }),
-        "joy araujo": rule(45, { 1: times("10:00", "11:30", 45), 2: times("09:00", "11:15", 45), 3: [...times("10:00", "11:30", 45), ...times("14:00", "16:15", 45)], 5: [...times("10:00", "11:30", 45), ...times("14:00", "16:15", 45)] }),
-        "vanessa maia": rule(45, { 1: times("13:30", "16:30", 45), 4: times("08:00", "11:00", 45), 5: times("08:00", "11:00", 45), 6: times("08:00", "11:00", 45) }),
-    },
-    "campinas": {
-        "fabio padilla": rule(30, { 1: times("14:30", "17:30", 30), 3: [...times("10:00", "11:30", 30), ...times("14:00", "16:30", 30)], 4: times("15:00", "16:30", 30), 5: times("15:00", "16:30", 30) }, { 1: { afternoon: 1 }, 3: { morning: 2, afternoon: 2 }, 4: { afternoon: 1 }, 5: { afternoon: 1 } }),
-    },
-    "manaus": {
-        "mariana coelho": rule(45, { 1: times("13:00", "16:00", 45) }),
-        "pamela duarte": rule(45, { 1: times("09:00", "10:30", 45), 2: ["15:30"], 4: ["15:30"], 5: times("09:00", "10:30", 45), 6: times("09:00", "10:30", 45) }),
-        "paula nunes": rule(45, { 2: [...times("08:00", "10:15", 45), "13:00"] }),
-    },
-    "juiz de fora": {
-        "leila lamas": rule(45, { 1: times("09:00", "11:15", 45), 3: [...times("09:00", "11:15", 45), ...times("14:00", "16:15", 45)], 4: times("09:00", "11:15", 45) }),
-        "rafaela matos": rule(45, { 1: times("13:30", "15:45", 45), 2: ["08:30"], 5: times("08:45", "12:30", 45) }),
-    },
-    "bauru": {
-        "paula nunes": rule(45, { 1: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 2: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 3: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 4: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)], 5: [...times("08:00", "11:00", 45), ...times("12:45", "14:15", 45)] }),
-    },
-    "vitoria": {
-        "brenda battestin": rule(45, { 2: times("09:30", "11:00", 45), 4: times("14:15", "15:45", 45), 5: times("09:30", "11:00", 45) }),
-        "bruna mendes": rule(45, { 1: times("09:45", "11:15", 45), 3: times("10:00", "10:45", 45), 4: times("10:00", "10:45", 45) }),
-    },
-    "belo horizonte": {
-        "thiago souza capatti": rule(45, { 1: times("08:30", "11:30", 45), 2: times("08:30", "11:30", 45) }),
-        "laudislena colodetti": rule(45, { 1: times("08:30", "11:30", 45), 2: times("08:30", "11:30", 45), 3: times("08:30", "11:30", 45), 4: [...times("08:30", "11:30", 45), ...times("14:00", "15:30", 45)], 5: times("08:30", "11:30", 45) }),
-    },
-};
-
 export function raQuotaKey(doctorId: string, date: string, startMinutes: number) {
     return doctorId + "|" + date + "|" + (startMinutes < 720 ? "morning" : "afternoon");
 }
 
 export function filterRaFreeSlots(
+    rules: RaRules,
     slots: AgendaFreeSlot[],
     units: Pick<SchedulingUnitOption, "id" | "name">[],
     doctors: Pick<SchedulingDoctorOption, "id" | "unit_id" | "name">[],
@@ -99,7 +49,7 @@ export function filterRaFreeSlots(
         const unit = unitsById.get(first.unitId);
         const doctor = doctorsById.get(first.unitId + ":" + first.doctorId);
         if (!unit || !doctor) continue;
-        const raRule = RA_RULES[normalize(unit.name)]?.[normalize(doctor.name)];
+        const raRule = rules[normalizeRaName(unit.name)]?.[normalizeRaName(doctor.name)];
         if (!raRule) continue;
         const day = new Date(first.date + "T12:00:00Z").getUTCDay();
         const special = datedPeriods[first.unitId + ":" + first.doctorId + ":" + first.date];
@@ -120,7 +70,7 @@ export function filterRaFreeSlots(
         }
         if (!contiguous.length) continue;
 
-        const zone = normalize(unit.name) === "manaus" ? "America/Manaus" : "America/Sao_Paulo";
+        const zone = normalizeRaName(unit.name) === "manaus" ? "America/Manaus" : "America/Sao_Paulo";
         const anchor = new Date(first.startsAt);
         const anchorClock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(anchor);
         const anchorMinutes = minutes(anchorClock);

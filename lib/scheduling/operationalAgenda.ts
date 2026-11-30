@@ -1,7 +1,7 @@
 // lib/scheduling/operationalAgenda.ts
 import { zonedDateTimeToEpoch, hasFreshClinisysAvailabilitySnapshot, replicatedAgendaCapacity, replicatedAgendaRestrictions, type AgendaRow } from "@/lib/clinisys/replicatedAvailability";
 import { mergeIntervals } from "@/lib/scheduling/agendaIntelligence";
-import { filterRaFreeSlots } from "./raAvailability";
+import { filterRaFreeSlots, type RaRules } from "./raAvailability";
 import { firstEvaluationBlockKey, type FirstEvaluationBlocks } from "./firstEvaluationBlocks";
 
 import type { BookingTeam } from "@/lib/scheduling/bookingOrigin";
@@ -51,7 +51,7 @@ function sum(rows: AgendaCounts[]) {
     return result;
 }
 
-export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; appointments: OperationalAppointment[]; start: string; end: string; reportDate?: string; now?: number; includeHistory?: boolean; reportAvailability?: boolean; raFirstEvaluationCounts?: Record<string, number>; blockedEvaluationRanges?: FirstEvaluationBlocks }) {
+export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; appointments: OperationalAppointment[]; start: string; end: string; reportDate?: string; now?: number; includeHistory?: boolean; reportAvailability?: boolean; raRules?: RaRules; raFirstEvaluationCounts?: Record<string, number>; blockedEvaluationRanges?: FirstEvaluationBlocks }) {
     const now = input.now ?? Date.now(), reportDate = input.reportDate ?? agendaDate(now);
     const reportNow = input.reportAvailability ? epoch(reportDate) : reportDate === agendaDate(now) ? now : epoch(reportDate);
     const historyStart = [input.includeHistory === false ? agendaMonthStart(input.start) : agendaMonthStart(input.start, -6), agendaWeekStart(reportDate)].sort()[0];
@@ -165,7 +165,7 @@ export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; ap
     }
     const consultationEnds = new Map<string, number>();
     const reportSlots = (input.reportAvailability
-        ? filterRaFreeSlots([...publishedSlots.values()],
+        ? filterRaFreeSlots(input.raRules ?? {}, [...publishedSlots.values()],
             byUnit.map(unit => ({ id: unit.unitId, name: unit.unitName })),
             byDoctor.map(doctor => ({ id: doctor.doctorId, unit_id: doctor.unitId, name: doctor.doctorName })),
             input.raFirstEvaluationCounts, true,
