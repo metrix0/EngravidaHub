@@ -25,7 +25,7 @@ export const budgetModels = [{
     defaultPaymentMethod: "",
     defaultInstallments: "Em até 12x com juros de 2% a.m.",
     defaultNotes: "",
-    conditions: "Medicações cobradas conforme o uso; TED (R$ 3.000) cobrada separadamente. Demais condições e estimativas no PDF oficial.",
+    conditions: "Medicações cobradas conforme o uso; TED (R$ 3.000) cobrada separadamente.",
 }] as const;
 export const patientFilters = [
     { value: "nome", label: "Nome" },

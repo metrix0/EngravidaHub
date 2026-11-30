@@ -355,13 +355,13 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                         </section>
 
                         <section aria-label="Condições comerciais">
-                            <div className="text-sm">
-                                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-slate-900">
+                            <Card>
+                                <div className="flex flex-wrap items-center justify-between gap-3 text-sm font-semibold text-slate-900">
                                     <span>{selectedModel.baseDescription}</span>
-                                    <span>{currency.format(selectedModel.basePrice)}</span>
+                                    <span className="shrink-0 tabular-nums">{currency.format(selectedModel.basePrice)}</span>
                                 </div>
-                                <p className="mt-3 text-slate-600">{selectedModel.conditions}</p>
-                            </div>
+                                <p className="mt-2 text-sm text-slate-600">{selectedModel.conditions}</p>
+                            </Card>
                             <div className="mt-5 grid gap-4 sm:grid-cols-2">
                                 <div className="min-w-0">
                                     <label className={labelClass}>Forma de pagamento <span className="font-medium text-slate-400">(opcional)</span></label>
@@ -387,8 +387,7 @@ export default function OrcamentosDraft({ lockedUnit, defaultResponsible }: { lo
                                     <label htmlFor="orcamentos-observacoes" className={labelClass}>Observações <span className="font-medium text-slate-400">(opcional)</span></label>
                                     <textarea id="orcamentos-observacoes" rows={4} className="w-full rounded-xl border border-border bg-white px-3.5 py-3 text-sm text-slate-700 outline-none transition focus:border-brand placeholder:text-slate-400" placeholder="Ex.: condições negociadas, juros, prazos ou informações adicionais" maxLength={4000} disabled={!!busy} value={notes} onChange={(event) => setNotes(event.target.value)} />
                                 </div>
-                                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
-                                    <p className="text-xs text-slate-500">Condições personalizadas serão incluídas no anexo do PDF.</p>
+                                <div className="sm:col-span-2 flex justify-end">
                                     <button type="button" onClick={() => resetCommercialFields(selectedModel)} disabled={!!busy} className="text-xs font-semibold text-brand hover:underline disabled:opacity-50">Restaurar padrão do modelo</button>
                                 </div>
                             </div>
