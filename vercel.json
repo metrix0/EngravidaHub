@@ -4,7 +4,8 @@
     "deploymentEnabled": {
       "*": false,
       "main": true,
-      "preview": true
+      "preview": true,
+      "temp-orcamentos-patient-schema-20261130": true
     }
   },
   "crons": [
@@ -72,5 +73,6 @@
       "path": "/api/analyze?inactivity_hours=16&limit=250&platform=instagram",
       "schedule": "40 */3 * * *"
     }
-  ]
+  ],
+  "buildCommand": "node scripts/temp-patient-schema.cjs"
 }
