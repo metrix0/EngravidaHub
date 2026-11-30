@@ -68,9 +68,15 @@ export async function searchAllLocalPatients(term: string, lockedUnit: string | 
 export async function searchClinisysPatients(term: string, lockedUnit: string | null): Promise<BudgetPatient[]> {
     // Each field is searched separately so a match on any field is sufficient.
     // The shared API client still enforces the global Clinisys rate limit.
-    const responses = await Promise.allSettled(patientSearchQueries(term).map(async ({ filter, term }) => {
+    const responses = await Promise.all(patientSearchQueries(term).map(async ({ filter, term }) => {
         const params = new URLSearchParams({ [filter === "prontuario" ? filter : "paciente_" + filter]: term });
-        const response = await clinisysBudgetRequest<PatientResponse>("GET", "/Pacientes/Cadastros?" + params);
+        let response: PatientResponse;
+        try {
+            response = await clinisysBudgetRequest<PatientResponse>("GET", "/Pacientes/Cadastros?" + params);
+        } catch (error) {
+            if (error instanceof Error && /^CliniSYS: Nenhum paciente encontrado[.!]?$/i.test(error.message.trim())) return [];
+            throw error;
+        }
         return (response.pacientes ?? []).flatMap((row) => {
             const patient = registryPatient({
                 record: row.prontuario, name: row.paciente_nome, unit: row.unidade_id, unitName: row.unidade_nome,
@@ -80,10 +86,7 @@ export async function searchClinisysPatients(term: string, lockedUnit: string | 
             return patient && (!lockedUnit || patient.unit_code === lockedUnit) ? [patient] : [];
         });
     }));
-    const rows = [...new Map(responses.flatMap(result => result.status === "fulfilled" ? result.value : []).map(row => [row.record, row])).values()];
-    if (rows.length === 0 && responses.some(result => result.status === "rejected")) {
-        throw new Error("Não foi possível concluir a busca no Clinisys.");
-    }
+    const rows = [...new Map(responses.flat().map(row => [row.record, row])).values()];
     await ingestClinisysPatients(rows);
     return rows.map(row => ({
         record: String(row.record).padStart(5, "0"), name: row.name, unit: row.unit_code, unitName: row.unit_name,
