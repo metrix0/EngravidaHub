@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { LoaderCircle, PencilLine, Plus, Trash2, X } from "lucide-react";
+import { Clock, LoaderCircle, PencilLine, Plus, Trash2, X } from "lucide-react";
 import { DataTable, DropdownSelect, Modal, SearchFilter, Skeleton, type DataTableColumn } from "@/components";
 import FilterButton from "@/components/ui/FilterButton";
+import { SCHEDULING_DURATION_OPTIONS, SCHEDULING_TIME_OPTIONS } from "@/lib/scheduling/options";
 import { normalizeRaName, type RaRule, type RaRules } from "@/lib/scheduling/raAvailability";
 import type { SchedulingDoctorOption, SchedulingUnitOption } from "@/types/scheduling";
 
@@ -34,7 +35,8 @@ export default function RaFilterSettings() {
     const [editing, setEditing] = useState(false);
     const [unitFilter, setUnitFilter] = useState("");
     const [search, setSearch] = useState("");
-    const [timeInputs, setTimeInputs] = useState<Record<number, string>>({});
+    const [limitAppointments, setLimitAppointments] = useState(false);
+    const [timeSearch, setTimeSearch] = useState<Record<number, string>>({});
     const [formError, setFormError] = useState("");
 
     useEffect(() => {
@@ -107,7 +109,8 @@ export default function RaFilterSettings() {
             morning: rule?.quotas?.[day]?.morning?.toString() ?? "",
             afternoon: rule?.quotas?.[day]?.afternoon?.toString() ?? "",
         })));
-        setTimeInputs({}); setFormError(""); setNotice("");
+        setLimitAppointments(Object.values(rule?.quotas ?? {}).some(quota => quota?.morning !== undefined || quota?.afternoon !== undefined));
+        setTimeSearch({}); setFormError(""); setNotice("");
     }
 
     function openEditor(nextUnit = "", selection: string[] | null = null) {
@@ -121,11 +124,10 @@ export default function RaFilterSettings() {
         setNotice("");
     }
 
-    function addTime(day: number) {
-        const time = timeInputs[day];
+    function addTime(day: number, time: string) {
         if (!time || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return;
         changeDay(day, { times: [...new Set([...draft[day].times, time])].sort() });
-        setTimeInputs(current => ({ ...current, [day]: "" }));
+        setTimeSearch(current => ({ ...current, [day]: "" }));
     }
 
     async function save(remove = false) {
@@ -145,7 +147,7 @@ export default function RaFilterSettings() {
                     rule.days[day] = [...entry.times].sort();
                 }
                 for (const period of ["morning", "afternoon"] as const) {
-                    if (entry[period] === "") continue;
+                    if (!limitAppointments || entry[period] === "") continue;
                     const quota = Number(entry[period]);
                     if (!Number.isInteger(quota) || quota < 0 || quota > 96) { setFormError(days[day] + ": informe um limite entre 0 e 96."); return; }
                     rule.quotas![day] = { ...rule.quotas![day], [period]: quota };
@@ -186,12 +188,12 @@ export default function RaFilterSettings() {
         return (
             <div className="space-y-1 text-xs">
                 {times === undefined ? <span className="text-slate-400">Escala</span> : times.length ? (
-                    <div className="grid grid-cols-2 gap-x-1 gap-y-0.5 tabular-nums text-slate-700">
+                    <div className="flex flex-wrap gap-x-2 gap-y-1 tabular-nums text-slate-700">
                         {times.map(time => <span key={time}>{time}</span>)}
                     </div>
                 ) : <span className="text-slate-400">Bloqueado</span>}
-                {quotas?.morning !== undefined && <p className="font-semibold text-brand">M: {quotas.morning}</p>}
-                {quotas?.afternoon !== undefined && <p className="font-semibold text-brand">T: {quotas.afternoon}</p>}
+                {quotas?.morning !== undefined && <p className="font-medium text-slate-600">Máx. {quotas.morning} manhã</p>}
+                {quotas?.afternoon !== undefined && <p className="font-medium text-slate-600">Máx. {quotas.afternoon} tarde</p>}
             </div>
         );
     }
@@ -223,7 +225,7 @@ export default function RaFilterSettings() {
             {loading ? <div className="space-y-3">{[1,2,3].map(value => <Skeleton key={value} className="h-12 w-full" />)}</div> : filter && (
                 <>
                     <DataTable columns={columns} rows={rows} getRowKey={row => row.unit + ":" + row.doctor} minWidth={1100} cardPadding={false} emptyMessage="Nenhuma regra encontrada." />
-                    <p className="mt-3 text-xs text-slate-500">M: limite manhã · T: limite tarde · Escala: aberturas excepcionais</p>
+                    <p className="mt-3 text-xs text-slate-500">Escala: aberturas excepcionais</p>
                 </>
             )}
 
@@ -244,38 +246,51 @@ export default function RaFilterSettings() {
                                 {unit && selectedDoctors.length > 0 && (
                                     <>
                                         {mixed && <p className="mt-3 text-xs text-slate-500">Regras diferentes · edição em conjunto</p>}
-                                        <label className="mt-4 flex items-center gap-3 text-sm font-semibold text-slate-700">
-                                            Duração (min)
-                                            <input className="h-10 w-24 rounded-xl border border-border px-3 text-sm font-normal outline-none focus:border-brand" type="number" min={1} max={1440} value={duration} disabled={saving} onChange={event => setDuration(event.target.value)} />
-                                        </label>
-                                        <div className="mt-5 divide-y divide-slate-100 border-y border-slate-100">
-                                            <div className="hidden grid-cols-[120px_minmax(0,1fr)_85px_85px] gap-3 bg-slate-50 px-2 py-2 text-xs font-bold text-slate-500 sm:grid">
-                                                <span>Dia</span><span>Horários de início</span><span>Manhã</span><span>Tarde</span>
+                                        <div className="mt-4 flex flex-wrap items-end gap-x-6 gap-y-3">
+                                            <div className="space-y-1.5">
+                                                <p className="text-xs font-semibold text-slate-600">Duração da consulta</p>
+                                                <DropdownSelect value={duration} onChange={setDuration} options={SCHEDULING_DURATION_OPTIONS.some(option => option.value === duration) ? SCHEDULING_DURATION_OPTIONS : [...SCHEDULING_DURATION_OPTIONS, { value: duration, label: duration + " min" }]} widthClassName="w-[160px]" dynamic disabled={saving} />
                                             </div>
-                                            {dayOrder.map(day => (
-                                                <div key={day} className="grid gap-2 px-2 py-3 sm:grid-cols-[120px_minmax(0,1fr)_85px_85px] sm:items-start sm:gap-3">
-                                                    <div className="space-y-1">
-                                                        <p className="text-sm font-semibold text-slate-800">{days[day]}</p>
-                                                        <label className="flex items-center gap-1.5 text-xs text-slate-500">
-                                                            <input type="checkbox" className="h-4 w-4 accent-brand" checked={draft[day].enabled} disabled={saving} onChange={event => changeDay(day, { enabled: event.target.checked })} />Horários fixos
-                                                        </label>
-                                                    </div>
-                                                    {draft[day].enabled ? (
-                                                        <div className="flex flex-wrap items-center gap-1.5">
-                                                            {draft[day].times.map(time => <span key={time} className="inline-flex h-8 items-center gap-1 rounded-md bg-brand-soft px-2 text-xs font-semibold tabular-nums text-brand">{time}<button type="button" disabled={saving} onClick={() => changeDay(day, { times: draft[day].times.filter(value => value !== time) })} aria-label={"Remover " + time + " de " + days[day]} className="cursor-pointer"><X size={12} /></button></span>)}
-                                                            <div className="flex items-center gap-1">
-                                                                <input type="time" value={timeInputs[day] ?? ""} disabled={saving} aria-label={"Adicionar horário em " + days[day]} onChange={event => setTimeInputs(current => ({ ...current, [day]: event.target.value }))} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addTime(day); } }} className="h-8 w-[112px] rounded-lg border border-border px-2 text-xs outline-none focus:border-brand" />
-                                                                <button type="button" disabled={saving || !timeInputs[day]} onClick={() => addTime(day)} aria-label={"Adicionar horário em " + days[day]} className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border text-brand hover:bg-brand-soft disabled:opacity-40"><Plus size={15} /></button>
-                                                            </div>
-                                                            {!draft[day].times.length && <span className="text-xs text-slate-400">Bloqueado</span>}
-                                                        </div>
-                                                    ) : <span className="pt-2 text-xs text-slate-400">Conforme escala</span>}
-                                                    <label className="flex items-center gap-2 sm:block"><span className="text-xs text-slate-500 sm:hidden">Manhã</span><input aria-label={"Limite manhã " + days[day]} className={inputClass} type="number" min={0} max={96} placeholder="—" value={draft[day].morning} disabled={saving} onChange={event => changeDay(day, { morning: event.target.value })} /></label>
-                                                    <label className="flex items-center gap-2 sm:block"><span className="text-xs text-slate-500 sm:hidden">Tarde</span><input aria-label={"Limite tarde " + days[day]} className={inputClass} type="number" min={0} max={96} placeholder="—" value={draft[day].afternoon} disabled={saving} onChange={event => changeDay(day, { afternoon: event.target.value })} /></label>
-                                                </div>
-                                            ))}
+                                            <label className="flex h-11 cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+                                                <input type="checkbox" className="h-4 w-4 accent-brand" checked={limitAppointments} disabled={saving} onChange={event => setLimitAppointments(event.target.checked)} />
+                                                Máximo de atendimentos
+                                            </label>
                                         </div>
-                                        <p className="mt-2 text-xs text-slate-500">Limite vazio: sem limite.</p>
+                                        <div className="mt-5 divide-y divide-slate-100 border-y border-slate-100">
+                                            <div className={`hidden gap-3 bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-500 sm:grid ${limitAppointments ? "sm:grid-cols-[120px_minmax(0,1fr)_120px_120px]" : "sm:grid-cols-[120px_minmax(0,1fr)]"}`}>
+                                                <span>Dia</span><span>Horários permitidos</span>
+                                                {limitAppointments && <><span>Máx. antes das 12h</span><span>Máx. a partir das 12h</span></>}
+                                            </div>
+                                            {dayOrder.map(day => {
+                                                const entry = draft[day];
+                                                const query = timeSearch[day] ?? "";
+                                                const options = SCHEDULING_TIME_OPTIONS.filter(option => !entry.times.includes(option.value) && option.label.includes(query));
+                                                if (/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(query) && !entry.times.includes(query) && !options.some(option => option.value === query)) options.unshift({ value: query, label: query });
+                                                return (
+                                                    <div key={day} className={`grid gap-3 px-3 py-3 sm:items-center ${limitAppointments ? "sm:grid-cols-[120px_minmax(0,1fr)_120px_120px]" : "sm:grid-cols-[120px_minmax(0,1fr)]"}`}>
+                                                        <div className="space-y-1">
+                                                            <p className="text-sm font-semibold text-slate-800">{days[day]}</p>
+                                                            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-500">
+                                                                <input type="checkbox" className="h-4 w-4 accent-brand" checked={entry.enabled} disabled={saving} onChange={event => changeDay(day, { enabled: event.target.checked })} />Horários fixos
+                                                            </label>
+                                                        </div>
+                                                        {entry.enabled ? (
+                                                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                                                <div className="flex flex-wrap gap-1.5">
+                                                                    {entry.times.map(time => <span key={time} className="inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-white px-2.5 text-xs font-medium tabular-nums text-slate-700">{time}<button type="button" disabled={saving} onClick={() => changeDay(day, { times: entry.times.filter(value => value !== time) })} aria-label={"Remover " + time + " de " + days[day]} className="cursor-pointer text-slate-400 hover:text-brand"><X size={13} /></button></span>)}
+                                                                </div>
+                                                                <DropdownSelect value="" onChange={time => addTime(day, time)} options={options} searchable searchValue={query} onSearchChange={value => setTimeSearch(current => ({ ...current, [day]: value }))} searchPlaceholder="Horário" icon={<Clock size={16} className="shrink-0 text-slate-400" />} widthClassName="w-[148px]" dropdownWidthClassName="w-full" dynamic disabled={saving} />
+                                                                {!entry.times.length && <span className="text-xs text-slate-400">Bloqueado</span>}
+                                                            </div>
+                                                        ) : <span className="text-sm text-slate-400">Conforme escala</span>}
+                                                        {limitAppointments && <>
+                                                            <label className="flex items-center gap-2 sm:block"><span className="text-xs text-slate-500 sm:hidden">Máx. antes das 12h</span><input aria-label={"Máximo de atendimentos antes das 12h — " + days[day]} className={inputClass} type="number" min={0} max={96} placeholder="Sem limite" value={entry.morning} disabled={saving} onChange={event => changeDay(day, { morning: event.target.value })} /></label>
+                                                            <label className="flex items-center gap-2 sm:block"><span className="text-xs text-slate-500 sm:hidden">Máx. a partir das 12h</span><input aria-label={"Máximo de atendimentos a partir das 12h — " + days[day]} className={inputClass} type="number" min={0} max={96} placeholder="Sem limite" value={entry.afternoon} disabled={saving} onChange={event => changeDay(day, { afternoon: event.target.value })} /></label>
+                                                        </>}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
                                     </>
                                 )}
                             </>
