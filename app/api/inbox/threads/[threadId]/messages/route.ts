@@ -19,6 +19,7 @@ import {
     zernioExternalMessageId,
 } from "@/lib/zernio/client";
 import type { InboxItemType } from "@/types/inbox";
+import { runInboxSendRequest, pendingInboxSendResponse } from "@/lib/inbox/sendRequest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -124,6 +125,11 @@ export async function POST(
     const text = String(body.text ?? "").trim();
     const itemType = normalizeItemType(body.item_type);
     const attachment = parseAttachment(body.attachment);
+    const submissionId = action !== "prepare_attachment" && typeof body.submission_id === "string"
+        ? body.submission_id : null;
+    if (submissionId !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(submissionId)) {
+        return NextResponse.json({ ok: false, error: "Identificador de envio inválido." }, { status: 400 });
+    }
 
     const debug: SendDebug = {
         request_id: requestId,
@@ -190,7 +196,7 @@ export async function POST(
     log("Resolving current attendant");
     const { attendant } = await getCurrentAttendantFromRequest();
 
-    if (!attendant || !attendant.active || !attendant.is_online) {
+    if (!attendant || !attendant.active || (!attendant.is_online && !submissionId)) {
         log("Rejected: attendant is missing, inactive, or offline", {
             attendant_found: Boolean(attendant),
             active: attendant?.active ?? null,
@@ -210,6 +216,37 @@ export async function POST(
         attendant_name: attendant.name,
     });
 
+    return runInboxSendRequest({
+        submissionId, attendantId: attendant.id, itemId, itemType,
+        fingerprintInput: { action, text, attachment },
+        execute: (checkpoint) => executeSend({
+            attendant, itemId, itemType, action, text, attachment, body,
+            debug, startedAt, requestId, log, submissionId, checkpoint,
+        }),
+    });
+}
+
+async function executeSend({
+    attendant, itemId, itemType, action, text, attachment, body, debug,
+    startedAt, requestId, log, submissionId, checkpoint,
+}: {
+    attendant: NonNullable<Awaited<ReturnType<typeof getCurrentAttendantFromRequest>>["attendant"]>;
+    itemId: string;
+    itemType: InboxItemType;
+    action: SendAction;
+    text: string;
+    attachment: AttachmentInput | null;
+    body: Record<string, unknown>;
+    debug: SendDebug;
+    startedAt: number;
+    requestId: string;
+    log: (step: string, data?: unknown) => void;
+    submissionId: string | null;
+    checkpoint: (threadId: string, reopened: boolean, expected: number, externalIds: string[]) => Promise<void>;
+}) {
+    if (!attendant.is_online) {
+        return errorResponse(403, "O atendente precisa estar ativo e online.", debug, startedAt);
+    }
     log("Resolving selected thread/conversation");
     const threadResult = await resolveThread({
         itemId,
@@ -437,6 +474,7 @@ export async function POST(
         sentAt: string;
     }> = [];
 
+    let providerStarted = false;
     try {
         log(
             `Calling ${isZernioThread ? "Zernio" : "Blip"} messages API`,
@@ -457,6 +495,7 @@ export async function POST(
             }
 
             if (isZernioThread) {
+                providerStarted = true;
                 const zernioMessage = await sendZernioInboxMessage({
                     conversationId: zernioConversationId,
                     accountId: zernioAccountId,
@@ -474,7 +513,10 @@ export async function POST(
                 providerRecipient = zernioMessage.conversationId;
                 providerSentAt = zernioMessage.sentAt;
             } else {
+                if (submissionId) await checkpoint(thread.id, reopened, 1, [submissionId]);
+                providerStarted = true;
                 blipMessage = await sendBlipMediaMessage({
+                    messageId: submissionId ?? undefined,
                     recipientNumber,
                     title: isCaptionlessMedia(attachment.mimeType)
                         ? undefined
@@ -496,6 +538,7 @@ export async function POST(
                 const persistedMessages = [];
 
                 for (const [index, part] of messageParts.entries()) {
+                    providerStarted = true;
                     const zernioMessage = await sendZernioInboxMessage({
                         conversationId: zernioConversationId,
                         accountId: zernioAccountId,
@@ -517,6 +560,8 @@ export async function POST(
                     providerRecipient = zernioMessage.conversationId;
                     providerSentAt = zernioMessage.sentAt;
 
+                    await checkpoint(thread.id, reopened, messageParts.length,
+                        splitZernioMessages.map((part) => socialZernioExternalMessageId(part.id, thread.channel)));
                     const persistenceResult = await persistSentMessage({
                         thread,
                         attendantName: attendant.name,
@@ -570,6 +615,7 @@ export async function POST(
                 });
             }
 
+            providerStarted = true;
             const zernioMessage = await sendZernioInboxMessage({
                 conversationId: zernioConversationId,
                 accountId: zernioAccountId,
@@ -584,7 +630,10 @@ export async function POST(
             providerRecipient = zernioMessage.conversationId;
             providerSentAt = zernioMessage.sentAt;
         } else {
+            if (submissionId) await checkpoint(thread.id, reopened, 1, [submissionId]);
+            providerStarted = true;
             blipMessage = await sendBlipTextMessage({
+                messageId: submissionId ?? undefined,
                 recipientNumber,
                 text,
                 requestId,
@@ -623,10 +672,24 @@ export async function POST(
         }
 
         debug.recipient_identity = providerRecipient;
+        if (isZernioThread) await checkpoint(thread.id, reopened, 1, [providerExternalId]);
     } catch (error) {
         if (error instanceof BlipApiError || error instanceof BlipConfigurationError) {
             debug.blip = error.debug;
             debug.recipient_identity = error.debug?.body.to ?? null;
+        }
+
+        // A timeout/network error after dispatch is not evidence of rejection.
+        const providerStatus = error instanceof BlipApiError || error instanceof ZernioApiError
+            ? error.status : null;
+        const definitelyRejected = !providerStarted || error instanceof BlipConfigurationError ||
+            error instanceof ZernioConfigurationError ||
+            (providerStatus !== null && [400, 401, 403, 404, 413, 415, 422, 429].includes(providerStatus));
+        const uncertain = Boolean(submissionId) && (splitZernioMessages.length > 0 || !definitelyRejected);
+
+        if (uncertain) {
+            log("Provider delivery uncertain; not resending or removing attachment", serializeError(error));
+            return pendingInboxSendResponse();
         }
 
         if (reopened && splitZernioMessages.length === 0) {

@@ -35,7 +35,7 @@ type PersistedInboxMessageRow = {
     sequence_index?: number | null;
 };
 
-type SendInboxMessageResponse = {
+export type SendInboxMessageResponse = {
     ok: true;
     message: PersistedInboxMessageRow | null;
     messages?: PersistedInboxMessageRow[];
@@ -202,14 +202,62 @@ export async function fetchInboxThread(
     return cloneThreadResponse(threadResponse);
 }
 
+export class InboxSendUncertainError extends Error {
+    constructor(readonly verify: () => Promise<SendInboxMessageResponse>) {
+        super("Envio não confirmado. Verifique antes de enviar novamente.");
+        this.name = "InboxSendUncertainError";
+    }
+}
+
+// Retries always use the same durable submission ID. A network failure says
+// nothing about whether the provider accepted the original request.
+export async function postInboxSend(
+    itemId: string,
+    body: Record<string, unknown>,
+    onVerifying?: () => void,
+): Promise<SendInboxMessageResponse> {
+    const submissionId = globalThis.crypto.randomUUID();
+    const payload = JSON.stringify({ ...body, submission_id: submissionId });
+    let uncertain = false;
+    async function verify(): Promise<SendInboxMessageResponse> {
+        for (const delay of [0, 500, 1000, 2000, 4000, 8000]) {
+            if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+            let response: Response | undefined;
+            let json: Record<string, unknown> | undefined;
+            try {
+                response = await fetch(`/api/inbox/threads/${encodeURIComponent(itemId)}/messages`, {
+                    method: "POST", credentials: "include",
+                    headers: { "Content-Type": "application/json" }, body: payload,
+                });
+                json = await response.json();
+            } catch {
+                // A disconnected browser or unreadable response is ambiguous.
+            }
+            if (response?.ok && json?.ok === true && json.send_state !== "pending") {
+                return json as unknown as SendInboxMessageResponse;
+            }
+            if (json?.send_state === "failed" || (!uncertain && json && response && response.status >= 400 &&
+                response.status < 500 && response.status !== 408 && json?.send_state !== "pending")) {
+                throw new Error(typeof json?.error === "string" ? json.error : "Não foi possível enviar a mensagem.");
+            }
+            uncertain = true;
+            onVerifying?.();
+        }
+        throw new InboxSendUncertainError(verify);
+    }
+    return verify();
+}
+
 export async function sendInboxMessage({
     itemId,
     itemType,
     text,
+    onVerifying,
 }: {
     itemId: string;
     itemType: InboxItemType;
     text: string;
+    onVerifying?: () => void;
 }) {
     const normalizedText = text.trim();
 
@@ -224,25 +272,7 @@ export async function sendInboxMessage({
     });
 
     try {
-        const response = await fetch(`/api/inbox/threads/${itemId}/messages`, {
-            method: "POST",
-            credentials: "include",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                text: normalizedText,
-                item_type: itemType,
-            }),
-        });
-
-        const json = await response.json();
-
-        if (!response.ok) {
-            throw new Error(json.error ?? "Failed to send message");
-        }
-
-        const result = json as SendInboxMessageResponse;
+        const result = await postInboxSend(itemId, { text: normalizedText, item_type: itemType }, onVerifying);
 
         if (result.reopened) {
             finishOptimisticMessage(optimisticContext, {
@@ -263,7 +293,15 @@ export async function sendInboxMessage({
 
         return result;
     } catch (error) {
-        rollbackOptimisticMessage(optimisticContext);
+        if (error instanceof InboxSendUncertainError) {
+            // Do not restore a stale snapshot over a real provider echo.
+            finishOptimisticMessage(optimisticContext, { invalidate: true });
+            const cached = threadDetailCache.get(optimisticContext.cacheKey);
+            if (cached) replaceCachedThread(optimisticContext.cacheKey, {
+                ...cached, item: { ...cached.item, messages: cached.item.messages.filter(message => message.id !== optimisticContext.optimisticId) },
+            });
+            notifyThreadCacheChanged(optimisticContext.threadId);
+        } else rollbackOptimisticMessage(optimisticContext);
         throw error;
     }
 }
