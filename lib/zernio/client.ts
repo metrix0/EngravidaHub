@@ -318,14 +318,90 @@ export type ZernioAdMediaItem = {
     index: number | null;
 };
 
-export async function getZernioAd(adId: string): Promise<ZernioAd> {
+type ZernioAdRead = <T>(path: string) => Promise<T>;
+
+const AD_SYNC_INTERVAL_MS = 8_000;
+const AD_SYNC_BUDGET_MS = 90_000;
+const AD_SYNC_RESERVED_REQUESTS = 10;
+
+// Only the background backfill uses this queue. Inbox sends never wait or retry here.
+export function createZernioAdSyncRequest(): ZernioAdRead {
+    const deadline = Date.now() + AD_SYNC_BUDGET_MS;
+    let nextRequestAt = 0;
+    let queue: Promise<unknown> = Promise.resolve();
+
+    return <T>(path: string): Promise<T> => {
+        const task = queue.then(async () => {
+            for (let attempt = 0; ; attempt++) {
+                const delay = Math.max(0, nextRequestAt - Date.now());
+                if (Date.now() + delay + ZERNIO_REQUEST_TIMEOUT_MS > deadline) {
+                    throw new Error("Zernio background ad request budget exhausted");
+                }
+                if (delay) await new Promise<void>(resolve => setTimeout(resolve, delay));
+                nextRequestAt = Date.now() + AD_SYNC_INTERVAL_MS;
+                try {
+                    return await zernioRequest<T>(path, {}, response => {
+                        const now = Date.now();
+                        const remaining = response.headers.get("X-RateLimit-Remaining");
+                        const reset = Number(response.headers.get("X-RateLimit-Reset")) * 1000;
+                        if (remaining !== null && Number(remaining) <= AD_SYNC_RESERVED_REQUESTS && reset > now) {
+                            nextRequestAt = Math.max(nextRequestAt, reset + 1000);
+                        }
+                        if (response.status === 429) {
+                            const retryAfter = response.headers.get("Retry-After");
+                            const seconds = retryAfter === null ? NaN : Number(retryAfter);
+                            const wait = Number.isFinite(seconds) && seconds >= 0
+                                ? seconds * 1000
+                                : Math.max(60_000, reset - now);
+                            nextRequestAt = Math.max(nextRequestAt, now + wait);
+                        }
+                    });
+                } catch (error) {
+                    if (!(error instanceof ZernioApiError) || error.status !== 429 || attempt >= 1) throw error;
+                }
+            }
+        });
+        queue = task.catch(() => undefined);
+        return task;
+    };
+}
+
+// The documented list endpoint returns full ad metadata, including external ads.
+export async function listZernioAdsForSync(
+    ids: readonly string[],
+    request: ZernioAdRead,
+): Promise<Map<string, ZernioAd>> {
+    const wanted = new Set(ids);
+    const ads = new Map<string, ZernioAd>();
+    for (let page = 1; wanted.size > 0; page++) {
+        try {
+            const response = await request<{ ads?: unknown[]; pagination?: { pages?: number } }>(
+                `/ads?source=all&view=full&limit=100&page=${page}`,
+            );
+            for (const value of response.ads ?? []) {
+                const ad = sanitizeZernioAd(value);
+                if (ad?.platform_ad_id && wanted.has(ad.platform_ad_id)) {
+                    ads.set(ad.platform_ad_id, ad);
+                    wanted.delete(ad.platform_ad_id);
+                }
+            }
+            if (page >= (response.pagination?.pages ?? 1) || !response.ads?.length) break;
+        } catch (error) {
+            console.warn("[zernio-ad-sync] Bulk listing incomplete", error instanceof Error ? error.message : String(error));
+            break;
+        }
+    }
+    return ads;
+}
+
+export async function getZernioAd(adId: string, request: ZernioAdRead = zernioRequest): Promise<ZernioAd> {
     const normalizedAdId = adId.trim();
     if (!normalizedAdId) {
         throw new Error("Zernio ad ID is required.");
     }
 
     try {
-        const response = await zernioRequest<{ ad?: unknown }>(
+        const response = await request<{ ad?: unknown }>(
             `/ads/${encodeURIComponent(normalizedAdId)}`,
         );
         const ad = sanitizeZernioAd(response.ad);
@@ -336,7 +412,7 @@ export async function getZernioAd(adId: string): Promise<ZernioAd> {
         }
     }
 
-    const response = await zernioRequest<Record<string, unknown>>(
+    const response = await request<Record<string, unknown>>(
         `/ads?platformAdId=${encodeURIComponent(normalizedAdId)}&limit=1`,
     );
     const candidates = Array.isArray(response.ads)
@@ -355,13 +431,14 @@ export async function getZernioAd(adId: string): Promise<ZernioAd> {
 
 export async function getZernioAdMedia(
     adId: string,
+    request: ZernioAdRead = zernioRequest,
 ): Promise<ZernioAdMediaItem[]> {
     const normalizedAdId = adId.trim();
     if (!normalizedAdId) {
         throw new Error("Zernio ad ID is required.");
     }
 
-    const response = await zernioRequest<{ media?: unknown[] }>(
+    const response = await request<{ media?: unknown[] }>(
         `/ads/${encodeURIComponent(normalizedAdId)}/media`,
     );
 
@@ -437,6 +514,7 @@ function getZernioApiKey() {
 async function zernioRequest<T = Record<string, unknown>>(
     path: string,
     init: RequestInit = {},
+    onResponse?: (response: Response) => void,
 ): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
@@ -455,6 +533,7 @@ async function zernioRequest<T = Record<string, unknown>>(
                 : "Não foi possível conectar ao Zernio.",
         );
     });
+    onResponse?.(response);
     const rawBody = await response.text();
     const body = parseJson(rawBody);
 
