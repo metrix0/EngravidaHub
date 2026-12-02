@@ -11,7 +11,7 @@ function load(file, mocks = {}, globals = {}, suffix = '') {
     }).outputText;
     vm.runInNewContext(source + suffix, {
         exports, require: name => name in mocks ? mocks[name] : require(name),
-        console, Date, Intl, URL, URLSearchParams, process, setTimeout, ...globals,
+        console, Date, Intl, URL, URLSearchParams, process, setTimeout, crypto: require("node:crypto").webcrypto, ...globals,
     }, { filename: file });
     return exports;
 }
@@ -88,6 +88,7 @@ async function persistenceRetry(failures, social = true) {
         '@/lib/blip/sendBlipTextMessage': {},
         '@/lib/supabase/client': { supabase },
         '@/lib/zernio/client': {},
+        '@/lib/inbox/sendRequest': {},
     }, { setTimeout: callback => { callback(); } }, '\nexports.persistSentMessage = persistSentMessage;');
     const result = await route.persistSentMessage({
         thread: { id: 'thread-1', client_id: social ? null : 'client-1', instagram_user_id: social ? 'social-1' : null },
@@ -123,7 +124,144 @@ async function incomingDuringSend() {
     assert.equal(afterSend.item.messages.length, 3, 'post-send cache TTL must not hide incoming messages');
 }
 
+async function lostResponse() {
+    const requests = [];
+    let attempts = 0;
+    const api = load('lib/inbox/inboxApi.ts', {}, {
+        setTimeout: callback => callback(),
+        fetch: async (url, init) => {
+            requests.push(JSON.parse(init.body));
+            attempts++;
+            if (attempts === 1) throw new TypeError('Failed to fetch');
+            if (attempts === 2) return { ok: true, status: 202, json: async () => ({ ok: false, send_state: 'pending' }) };
+            return response({ ok: true, message: saved, thread_id: 'thread-1', reopened: false, persisted: true, send_state: 'sent' });
+        },
+    });
+    const result = await api.postInboxSend('thread-1', { text: 'Olá', item_type: 'thread' });
+    assert.equal(result.message.id, saved.id);
+    assert.equal(new Set(requests.map(request => request.submission_id)).size, 1);
+    assert.equal(requests.length, 3);
+}
+
+async function unresolvedSend() {
+    const ids = [];
+    let complete = false;
+    const api = load('lib/inbox/inboxApi.ts', {}, {
+        setTimeout: callback => callback(),
+        fetch: async (url, init) => {
+            ids.push(JSON.parse(init.body).submission_id);
+            return complete ? response({ ok: true, message: saved, thread_id: 'thread-1', reopened: false })
+                : { ok: true, status: 202, json: async () => ({ ok: false, send_state: 'pending' }) };
+        },
+    });
+    let failure;
+    try { await api.postInboxSend('thread-1', { text: 'Olá' }); } catch (error) { failure = error; }
+    assert.ok(failure instanceof api.InboxSendUncertainError);
+    complete = true;
+    assert.equal((await failure.verify()).message.id, saved.id);
+    assert.equal(new Set(ids).size, 1);
+}
+
+
+function mockLedger() {
+    const records = new Map();
+    const messages = [];
+    const db = { from(table) {
+        const filters = [];
+        let operation = 'select', patch;
+        const query = {
+            insert(value) {
+                if (records.has(value.id)) return Promise.resolve({ error: { code: '23505' } });
+                records.set(value.id, { ...value });
+                return Promise.resolve({ error: null });
+            },
+            select() { return query; },
+            eq(key, value) { filters.push(row => row[key] === value); return query; },
+            in(key, values) { filters.push(row => values.includes(row[key])); return query; },
+            update(value) { operation = 'update'; patch = value; return query; },
+            maybeSingle() { return Promise.resolve({ data: rows()[0] ?? null, error: null }); },
+            then(resolve, reject) {
+                const matched = rows();
+                if (operation === 'update') matched.forEach(row => Object.assign(row, patch));
+                return Promise.resolve({ data: matched, error: null }).then(resolve, reject);
+            },
+        };
+        function rows() { return (table === 'messages' ? messages : [...records.values()]).filter(row => filters.every(f => f(row))); }
+        return query;
+    } };
+    return { db, messages, records };
+}
+const nextResponse = { json: (payload, init = {}) => ({ status: init.status ?? 200, json: async () => payload }) };
+
+async function durableSubmission() {
+    const { db, messages } = mockLedger();
+    const ledger = load('lib/inbox/sendRequest.ts', { 'next/server': { NextResponse: nextResponse }, '@/lib/supabase/client': { supabase: db } });
+    const submissionId = 'request-1';
+    let providerCalls = 0, complete;
+    const waiting = new Promise(resolve => { complete = resolve; });
+    const params = { submissionId, attendantId: 'attendant-1', itemId: 'thread-1', itemType: 'thread', fingerprintInput: { text: 'Olá' },
+        execute: async checkpoint => {
+            providerCalls++;
+            await waiting;
+            await checkpoint('thread-1', false, 1, ['external-1']);
+            messages.push({ ...saved, thread_id: 'thread-1', external_id: 'external-1' });
+            return nextResponse.json({ ok: true, message: saved, thread_id: 'thread-1', reopened: false, persisted: true });
+        } };
+    const first = ledger.runInboxSendRequest(params);
+    const concurrent = await ledger.runInboxSendRequest(params);
+    assert.equal((await concurrent.json()).send_state, 'pending');
+    assert.equal(providerCalls, 1);
+    complete();
+    await first;
+    const replay = await ledger.runInboxSendRequest(params);
+    assert.equal((await replay.json()).message.id, saved.id);
+    assert.equal(providerCalls, 1);
+    const mismatched = await ledger.runInboxSendRequest({ ...params, attendantId: 'another-attendant' });
+    assert.equal(mismatched.status, 409);
+    assert.equal(providerCalls, 1);
+}
+
+async function recoverExactProviderIds() {
+    const { db, messages } = mockLedger();
+    const ledger = load('lib/inbox/sendRequest.ts', { 'next/server': { NextResponse: nextResponse }, '@/lib/supabase/client': { supabase: db } });
+    let providerCalls = 0;
+    const params = { submissionId: 'request-2', attendantId: 'attendant-1', itemId: 'thread-1', itemType: 'thread', fingerprintInput: { text: 'Olá' },
+        execute: async checkpoint => {
+            providerCalls++;
+            await checkpoint('thread-1', false, 2, ['external-1', 'external-2']);
+            return ledger.pendingInboxSendResponse();
+        } };
+    await ledger.runInboxSendRequest(params);
+    messages.push({ ...saved, thread_id: 'thread-1', external_id: 'wrong-id' });
+    messages.push({ ...saved, thread_id: 'thread-1', external_id: 'external-1' });
+    assert.equal((await (await ledger.runInboxSendRequest(params)).json()).send_state, 'pending');
+    messages.push({ ...saved, id: 'saved-2', thread_id: 'thread-1', external_id: 'external-2' });
+    const recovered = await (await ledger.runInboxSendRequest(params)).json();
+    assert.equal(recovered.send_state, 'sent');
+    assert.equal(recovered.messages.length, 2);
+    assert.equal(recovered.messages[1].id, 'saved-2');
+    assert.equal(providerCalls, 1);
+}
+
+async function confirmedRejection() {
+    const { db } = mockLedger();
+    const ledger = load('lib/inbox/sendRequest.ts', { 'next/server': { NextResponse: nextResponse }, '@/lib/supabase/client': { supabase: db } });
+    let providerCalls = 0;
+    const params = { submissionId: 'request-3', attendantId: 'attendant-1', itemId: 'thread-1', itemType: 'thread', fingerprintInput: { attachment: 'file' },
+        execute: async () => { providerCalls++; return nextResponse.json({ ok: false, error: 'Rejected' }, { status: 422 }); } };
+    const first = await ledger.runInboxSendRequest(params);
+    assert.equal((await first.json()).send_state, 'failed');
+    const replay = await ledger.runInboxSendRequest(params);
+    assert.equal(replay.status, 422);
+    assert.equal(providerCalls, 1);
+}
+
 (async () => {
+    await durableSubmission();
+    await recoverExactProviderIds();
+    await confirmedRejection();
+    await lostResponse();
+    await unresolvedSend();
     await cacheRace(true);
     await cacheRace(false);
     await incomingDuringSend();
@@ -132,5 +270,5 @@ async function incomingDuringSend() {
     await persistenceRetry(2);
     await persistenceRetry(3);
     await persistenceRetry(1, false);
-    console.log('Inbox send: 8 regression scenarios passed');
+    console.log('Inbox send: 13 regression scenarios passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
