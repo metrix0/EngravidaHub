@@ -43,6 +43,8 @@ import {
     fetchPreviousInboxConversation,
     finalizeInboxThread,
     sendInboxMessage,
+    postInboxSend,
+    InboxSendUncertainError,
     updateInboxThread,
 } from "@/lib/inbox/inboxApi";
 import {
@@ -798,7 +800,12 @@ export default function InboxPage() {
         );
     }
 
-    async function handleSendMessage(text: string) {
+    async function applyConfirmedSendResult(result: InboxSendResult) {
+        try { await applySendResult(result); }
+        catch (error) { console.error("[inbox] Unable to refresh confirmed send", error); }
+    }
+
+    async function handleSendMessage(text: string, onVerifying: () => void) {
         const itemId = selectedId;
         const itemType = selectedItemType;
         if (!itemId || !text.trim()) return;
@@ -807,12 +814,13 @@ export default function InboxPage() {
             itemId,
             itemType,
             text,
+            onVerifying,
         });
 
-        await applySendResult(result);
+        await applyConfirmedSendResult(result);
     }
 
-    async function handleSendAttachment(file: File) {
+    async function handleSendAttachment(file: File, onVerifying: () => void) {
         const itemId = selectedId;
         const itemType = selectedItemType;
         if (!itemId) return;
@@ -854,31 +862,17 @@ export default function InboxPage() {
             throw new Error(`Não foi possível enviar o arquivo: ${uploadError.message}`);
         }
 
-        const sendResponse = await fetch(
-            `/api/inbox/threads/${encodeURIComponent(itemId)}/messages`,
-            {
-                method: "POST",
-                credentials: "include",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    action: "send_attachment",
-                    item_type: itemType,
-                    attachment: {
-                        path: prepared.path,
-                        name: file.name,
-                        mime_type: mimeType,
-                        size: file.size,
-                    },
-                }),
+        const result = await postInboxSend(itemId, {
+            action: "send_attachment",
+            item_type: itemType,
+            attachment: {
+                path: prepared.path,
+                name: file.name,
+                mime_type: mimeType,
+                size: file.size,
             },
-        );
-        const sendJson = await sendResponse.json();
-
-        if (!sendResponse.ok) {
-            throw new Error(sendJson.error ?? "Não foi possível enviar o anexo.");
-        }
-
-        await applySendResult(sendJson as InboxSendResult);
+        }, onVerifying);
+        await applyConfirmedSendResult(result);
     }
 
     async function handleLoadPreviousConversation() {
@@ -1062,6 +1056,7 @@ export default function InboxPage() {
                                     displayMessages={displayedMessages}
                                     onSendMessage={handleSendMessage}
                                     onSendAttachment={handleSendAttachment}
+                                    onConfirmSend={applyConfirmedSendResult}
                                     onFinalizeConversation={handleFinalizeConversation}
                                     onTransferConversation={() => setTransferModalOpen(true)}
                                     canFinalize={
@@ -1475,6 +1470,7 @@ function ChatPanel({
                        displayMessages,
                        onSendMessage,
                        onSendAttachment,
+                       onConfirmSend,
                        onFinalizeConversation,
                        onTransferConversation,
                        canFinalize,
@@ -1492,8 +1488,9 @@ function ChatPanel({
     itemType: InboxItemType;
     composerId: string;
     displayMessages: InboxMessage[];
-    onSendMessage: (text: string) => Promise<void>;
-    onSendAttachment: (file: File) => Promise<void>;
+    onSendMessage: (text: string, onVerifying: () => void) => Promise<void>;
+    onSendAttachment: (file: File, onVerifying: () => void) => Promise<void>;
+    onConfirmSend: (result: InboxSendResult) => Promise<void>;
     onFinalizeConversation: () => Promise<void>;
     onTransferConversation: () => void;
     canFinalize: boolean;
@@ -1510,6 +1507,7 @@ function ChatPanel({
     const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
     const [sendError, setSendError] = useState<string | null>(null);
     const [pendingConversations, setPendingConversations] = useState<Set<string>>(new Set());
+    const [verifyingConversations, setVerifyingConversations] = useState<Set<string>>(new Set());
     const [failedSends, setFailedSends] = useState<{
         id: string;
         composerId: string;
@@ -1517,6 +1515,8 @@ function ChatPanel({
         quote: string | null;
         attachment: File | null;
         error: string;
+        verify: InboxSendUncertainError["verify"] | null;
+        checking?: boolean;
     }[]>([]);
     const sendQueuesRef = useRef(new Map<string, Promise<void>>());
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1606,12 +1606,13 @@ function ChatPanel({
         const previousSend = sendQueuesRef.current.get(composerId);
         const send = (previousSend ?? Promise.resolve()).then(async () => {
             let unsentText = text;
+            const onVerifying = () => setVerifyingConversations(current => new Set(current).add(composerId));
             try {
                 if (text) {
-                    await onSendMessage(quote ? `Sobre “${quote}”\n\n${text}` : text);
+                    await onSendMessage(quote ? `Sobre “${quote}”\n\n${text}` : text, onVerifying);
                     unsentText = "";
                 }
-                if (attachment) await onSendAttachment(attachment);
+                if (attachment) await onSendAttachment(attachment, onVerifying);
             } catch (error) {
                 const failure = {
                     id: crypto.randomUUID(),
@@ -1619,6 +1620,7 @@ function ChatPanel({
                     text: unsentText,
                     quote: unsentText ? quote : null,
                     attachment,
+                    verify: error instanceof InboxSendUncertainError ? error.verify : null,
                     error: error instanceof Error
                         ? error.message
                         : "Não foi possível enviar a mensagem.",
@@ -1626,6 +1628,9 @@ function ChatPanel({
                 setFailedSends((current) => [...current, failure]);
             }
         }).finally(() => {
+            setVerifyingConversations(current => {
+                const next = new Set(current); next.delete(composerId); return next;
+            });
             if (sendQueuesRef.current.get(composerId) !== send) return;
             sendQueuesRef.current.delete(composerId);
             setPendingConversations((current) => {
@@ -1766,12 +1771,33 @@ function ChatPanel({
                     </div>
                 ) : null}
 
+                {verifyingConversations.has(composerId) && (
+                    <div role="status" className="mb-2 rounded-xl bg-orange-soft px-3 py-2 text-xs font-semibold text-orange">Verificando envio...</div>
+                )}
                 {failedSends.filter((failure) => failure.composerId === composerId).map((failure) => (
-                    <div key={failure.id} role="alert" className="mb-2 rounded-xl bg-red-soft px-3 py-2 text-xs font-semibold text-red">
+                    <div key={failure.id} role={failure.verify ? "status" : "alert"} className={`mb-2 rounded-xl px-3 py-2 text-xs font-semibold ${failure.verify ? "bg-orange-soft text-orange" : "bg-red-soft text-red"}`}>
                         <p>{failure.error}</p>
                         {failure.text && <p className="max-h-20 overflow-y-auto whitespace-pre-wrap break-words">{failure.text}</p>}
                         {failure.attachment && <p className="truncate">{failure.attachment.name}</p>}
-                        <button
+                        {failure.verify ? (
+                            <button type="button" className="mt-1 cursor-pointer underline disabled:opacity-50" disabled={failure.checking} onClick={async () => {
+                                const verify = failure.verify;
+                                if (!verify) return;
+                                setFailedSends(current => current.map(entry => entry.id === failure.id ? { ...entry, checking: true } : entry));
+                                try {
+                                    const result = await verify();
+                                    await onConfirmSend(result);
+                                    setFailedSends(current => failure.text && failure.attachment
+                                        ? current.map(entry => entry.id === failure.id ? { ...entry, text: "", quote: null, verify: null, checking: false, error: "O anexo ainda não foi enviado." } : entry)
+                                        : current.filter(entry => entry.id !== failure.id));
+                                } catch (error) {
+                                    setFailedSends(current => current.map(entry => entry.id === failure.id ? {
+                                        ...entry, checking: false, verify: error instanceof InboxSendUncertainError ? error.verify : null,
+                                        error: error instanceof Error ? error.message : "Não foi possível verificar o envio.",
+                                    } : entry));
+                                }
+                            }}>{failure.checking ? "Verificando envio..." : "Verificar envio"}</button>
+                        ) : <button
                             type="button"
                             disabled={hasDraft || !canReply}
                             className="mt-1 cursor-pointer underline disabled:cursor-not-allowed disabled:opacity-50"
@@ -1784,7 +1810,7 @@ function ChatPanel({
                             }}
                         >
                             Recuperar rascunho
-                        </button>
+                        </button>}
                     </div>
                 ))}
 

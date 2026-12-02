@@ -6,8 +6,11 @@ import { matchMediaBudgetCity } from "@/lib/ads/mediaBudgetByCity";
 import type { ParsedZernioMessage } from "@/lib/importers/zernio/parseZernioWebhook";
 import { supabase } from "@/lib/supabase/client";
 import {
+    createZernioAdSyncRequest,
+    listZernioAdsForSync,
     getZernioAd,
     getZernioAdMedia,
+    type ZernioAd,
     ZernioApiError,
 } from "@/lib/zernio/client";
 
@@ -254,9 +257,13 @@ export async function backfillConversationAdAttributions(metaAdIds?: string[]) {
     let resolvedAttributions = 0;
     let firstError: string | null = null;
 
+    const request = createZernioAdSyncRequest();
+    const bulkAds = await listZernioAdsForSync(adIds, request);
+    const sync = { request, bulkAds };
+
     await runWithConcurrency(adIds, META_LOOKUP_CONCURRENCY, async (adId) => {
         try {
-            const ad = await resolveConversationAd(adId);
+            const ad = await resolveConversationAd(adId, sync);
             const enrichedAt = new Date().toISOString();
             let update = supabase
                 .from("conversation_ad_attributions")
@@ -289,7 +296,12 @@ export async function backfillConversationAdAttributions(metaAdIds?: string[]) {
     return result;
 }
 
-async function resolveConversationAd(metaAdId: string) {
+type AdSyncContext = {
+    request: ReturnType<typeof createZernioAdSyncRequest>;
+    bulkAds: Map<string, ZernioAd>;
+};
+
+async function resolveConversationAd(metaAdId: string, sync?: AdSyncContext) {
     const cached = await loadCachedConversationAd(metaAdId);
     if (cached?.name && cached.campaignName && cached.adSetName && (cached.imageUrl || cached.videoUrl)) {
         return {
@@ -297,6 +309,7 @@ async function resolveConversationAd(metaAdId: string) {
             imageUrl: await persistPermanentAdThumbnail(
                 metaAdId,
                 cached.imageUrl,
+                sync,
             ),
         } satisfies ConversationAdDetails;
     }
@@ -305,7 +318,7 @@ async function resolveConversationAd(metaAdId: string) {
     let fallbackAd = cached;
 
     try {
-        const ad = await getZernioAd(metaAdId);
+        const ad = sync?.bulkAds.get(metaAdId) ?? await getZernioAd(metaAdId, sync?.request);
         if (
             ad.name ||
             ad.campaign_id ||
@@ -324,6 +337,7 @@ async function resolveConversationAd(metaAdId: string) {
                 imageUrl: await persistPermanentAdThumbnail(
                     metaAdId,
                     ad.image_url,
+                    sync,
                 ),
                 videoUrl: ad.video_url,
             }, fallbackAd);
@@ -342,7 +356,7 @@ async function resolveConversationAd(metaAdId: string) {
         const ad = await getMetaGraphAd(metaAdId);
         return mergeAdDetails({
             ...ad,
-            imageUrl: await persistPermanentAdThumbnail(metaAdId, ad.imageUrl),
+            imageUrl: await persistPermanentAdThumbnail(metaAdId, ad.imageUrl, sync),
         }, fallbackAd);
     } catch (metaError) {
         // A failed media refresh must not erase metadata already supplied.
@@ -399,13 +413,24 @@ async function loadCachedConversationAd(
 async function persistPermanentAdThumbnail(
     metaAdId: string,
     fallbackUrl: string | null,
+    sync?: AdSyncContext,
 ) {
     if (isPermanentAdThumbnailUrl(fallbackUrl)) return fallbackUrl;
+
+    // Bulk and Meta Graph responses can already provide a usable image.
+    // In a backfill, only spend a Zernio request on media if that URL fails.
+    if (sync && fallbackUrl) {
+        try {
+            return await downloadAndStoreAdThumbnail(metaAdId, fallbackUrl);
+        } catch {
+            // The cached provider URL may have expired; use the media endpoint.
+        }
+    }
 
     let sourceUrl = fallbackUrl;
 
     try {
-        const media = await getZernioAdMedia(metaAdId);
+        const media = await getZernioAdMedia(metaAdId, sync?.request);
         const image = media.find((item) => item.type === "image" && item.url);
         const video = media.find(
             (item) => item.type === "video" && item.thumbnail_url,

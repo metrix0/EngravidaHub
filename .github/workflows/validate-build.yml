@@ -74,6 +74,12 @@ jobs:
       - name: Invoice replacement regression checks
         run: node scripts/test-invoice-replacements.cjs
 
+      - name: Zernio ad sync regression checks
+        run: node scripts/test-zernio-ad-sync.cjs
+
+      - name: Inbox send regression checks
+        run: node scripts/test-inbox-send.cjs
+
       - name: Inbox scheduling regression checks
         run: node scripts/test-inbox-scheduling.cjs
 

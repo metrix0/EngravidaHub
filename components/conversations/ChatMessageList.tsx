@@ -11,7 +11,7 @@ import {
 import { Send } from "lucide-react";
 
 import InboxPrewrittenMessagesController from "@/components/inbox/InboxPrewrittenMessagesController";
-import { sendInboxMessage } from "@/lib/inbox/inboxApi";
+import { sendInboxMessage, InboxSendUncertainError } from "@/lib/inbox/inboxApi";
 import { isPreservedMessageText } from "@/lib/messages/preservedMessage";
 import { supabase } from "@/lib/supabase/client";
 
@@ -81,6 +81,8 @@ export function ChatMessageList({
     const [messageText, setMessageText] = useState("");
     const [isSending, setIsSending] = useState(false);
     const [sendError, setSendError] = useState<string | null>(null);
+    const [verifying, setVerifying] = useState(false);
+    const [uncertainSends, setUncertainSends] = useState<{ id: string; threadId: string; text: string; error: InboxSendUncertainError }[]>([]);
 
     const isFloatingTicketList =
         className === FLOATING_TICKET_LIST_CLASS && enablePrewrittenMessages;
@@ -121,6 +123,7 @@ export function ChatMessageList({
         setMessageText("");
         setSendError(null);
         setIsSending(false);
+        setVerifying(false);
     }, [floatingThreadId]);
 
     useEffect(() => {
@@ -217,6 +220,7 @@ export function ChatMessageList({
                 itemId: threadId,
                 itemType: "thread",
                 text,
+                onVerifying: () => { if (floatingThreadIdRef.current === threadId) setVerifying(true); },
             });
 
             if (floatingThreadIdRef.current !== threadId) return;
@@ -257,6 +261,11 @@ export function ChatMessageList({
                 );
             });
         } catch (error) {
+            if (error instanceof InboxSendUncertainError) {
+                setUncertainSends(current => [...current, { id: optimisticId, threadId, text, error }]);
+                if (floatingThreadIdRef.current === threadId) setLocalFloatingMessages(current => current.filter(message => message.id !== optimisticId));
+                return;
+            }
             if (floatingThreadIdRef.current !== threadId) return;
 
             setLocalFloatingMessages((current) =>
@@ -273,6 +282,7 @@ export function ChatMessageList({
         } finally {
             if (floatingThreadIdRef.current === threadId) {
                 setIsSending(false);
+                setVerifying(false);
             }
         }
     }
@@ -326,6 +336,32 @@ export function ChatMessageList({
 
             {floatingThreadId ? (
                 <div className="shrink-0 border-t border-slate-100 bg-white p-2">
+                    {verifying && <div role="status" className="mb-2 rounded-lg bg-orange-soft px-3 py-2 text-xs font-semibold text-orange">Verificando envio...</div>}
+                    {uncertainSends.filter(entry => entry.threadId === floatingThreadId).map(entry => (
+                        <div key={entry.id} role="status" className="mb-2 rounded-lg bg-orange-soft px-3 py-2 text-xs font-semibold text-orange">
+                            <p>{entry.error.message}</p><p>{entry.text}</p>
+                            <button type="button" disabled={isSending} className="cursor-pointer underline disabled:opacity-50" onClick={async () => {
+                                setIsSending(true); setVerifying(true);
+                                try {
+                                    const result = await entry.error.verify();
+                                    setUncertainSends(current => current.filter(value => value !== entry));
+                                    if (floatingThreadIdRef.current === entry.threadId) {
+                                        const confirmed = (result.messages ?? [result.message]).map(mapRealtimeMessage).filter((message): message is LocalFloatingMessage => message !== null);
+                                        setLocalFloatingMessages(current => dedupeMessages([...current, ...confirmed]) as LocalFloatingMessage[]);
+                                    }
+                                } catch (error) {
+                                    if (error instanceof InboxSendUncertainError) return;
+                                    setUncertainSends(current => current.filter(value => value !== entry));
+                                    if (floatingThreadIdRef.current === entry.threadId) {
+                                        setMessageText(current => current.trim() ? `${entry.text}\n${current}` : entry.text);
+                                        setSendError(error instanceof Error ? error.message : "Não foi possível enviar a mensagem.");
+                                    }
+                                } finally {
+                                    if (floatingThreadIdRef.current === entry.threadId) { setIsSending(false); setVerifying(false); }
+                                }
+                            }}>Verificar envio</button>
+                        </div>
+                    ))}
                     {sendError ? (
                         <div className="mb-2 rounded-lg bg-red-soft px-3 py-2 text-xs font-semibold text-red">
                             {sendError}

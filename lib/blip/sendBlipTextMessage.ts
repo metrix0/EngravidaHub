@@ -113,10 +113,12 @@ export async function sendBlipTextMessage({
     recipientNumber,
     text,
     requestId,
+    messageId,
 }: {
     recipientNumber: string;
     text: string;
     requestId?: string;
+    messageId?: string;
 }): Promise<SentBlipTextMessage> {
     const normalizedText = text.trim();
 
@@ -125,7 +127,7 @@ export async function sendBlipTextMessage({
     }
 
     const to = toBlipWhatsAppIdentity(recipientNumber);
-    const id = randomUUID();
+    const id = messageId ?? randomUUID();
 
     return sendBlipEnvelope({
         requestId: requestId ?? id,
@@ -145,6 +147,7 @@ export async function sendBlipMediaMessage({
     mimeType,
     size,
     requestId,
+    messageId,
 }: {
     recipientNumber: string;
     title?: string;
@@ -152,6 +155,7 @@ export async function sendBlipMediaMessage({
     mimeType: string;
     size: number;
     requestId?: string;
+    messageId?: string;
 }): Promise<SentBlipMediaMessage> {
     const normalizedTitle = title?.trim() ?? "";
     const normalizedUri = uri.trim();
@@ -162,7 +166,7 @@ export async function sendBlipMediaMessage({
     }
 
     const to = toBlipWhatsAppIdentity(recipientNumber);
-    const id = randomUUID();
+    const id = messageId ?? randomUUID();
 
     return sendBlipEnvelope({
         requestId: requestId ?? id,
