@@ -94,12 +94,23 @@ export async function deleteClinisysAppointment(externalId: string) {
     await invalidateAvailabilityCache();
 }
 
+export const EXCLUDED_CLINISYS_AGENDA_ID = "307";
+
+export function isExcludedClinisysDoctor(name: string | null | undefined) {
+    return normalizePerson(name ?? "") === "medico teste";
+}
+
+export function isExcludedClinisysAgenda(id: string | number | null | undefined) {
+    return String(id ?? "").trim() === EXCLUDED_CLINISYS_AGENDA_ID;
+}
+
 export async function listClinisysAgendas() {
     const response = await clinisysRequest<ClinisysApiResponse>("GET", "/Agenda/Agendas");
-    return response.agendas ?? [];
+    return (response.agendas ?? []).filter(agenda => !isExcludedClinisysAgenda(agenda.id) && !isExcludedClinisysDoctor(agenda.medico_nome));
 }
 
 export async function listClinisysProcedures(agendaId: string) {
+    if (isExcludedClinisysAgenda(agendaId)) return [];
     const params = new URLSearchParams({ agenda: agendaId });
     const response = await clinisysRequest<ClinisysApiResponse>(
         "GET",
@@ -159,6 +170,7 @@ export async function listClinisysAvailabilityByAgenda({
     dateFrom?: string | null;
     dateTo?: string | null;
 }) {
+    if (isExcludedClinisysAgenda(agendaId)) return [];
     const cacheKey = [agendaId, procedureId, dateFrom ?? "", dateTo ?? ""].join("|");
     const { data: cached, error: cacheReadError } = await supabase
         .from("clinisys_availability_cache")
@@ -211,12 +223,14 @@ async function resolveContext(appointment: AppointmentForClinisys) {
 }
 
 async function resolveAgendaId(appointment: AppointmentForClinisys) {
+    if (isExcludedClinisysDoctor(appointment.doctorName)) throw new Error("Agenda de teste excluída do Hub.");
     const { data: saved, error: savedError } = await supabase
         .from("clinisys_agendas")
         .select("external_id, procedures")
         .eq("unit_id", appointment.unitId)
         .eq("doctor_id", appointment.doctorId)
         .eq("active", true)
+        .neq("external_id", EXCLUDED_CLINISYS_AGENDA_ID)
         .limit(2);
     if (savedError) throw savedError;
     if ((saved ?? []).length === 1) return saved![0].external_id;
@@ -229,13 +243,13 @@ async function resolveAgendaId(appointment: AppointmentForClinisys) {
     );
     if (procedureMatches.length === 1) return procedureMatches[0].external_id;
 
-    const [{ data: unit, error: unitError }, response] = await Promise.all([
+    const [{ data: unit, error: unitError }, remoteAgendas] = await Promise.all([
         supabase
             .from("units")
             .select("name, city, state")
             .eq("id", appointment.unitId)
             .maybeSingle(),
-        clinisysRequest<ClinisysApiResponse>("GET", "/Agenda/Agendas"),
+        listClinisysAgendas(),
     ]);
     if (unitError) throw unitError;
 
@@ -250,7 +264,7 @@ async function resolveAgendaId(appointment: AppointmentForClinisys) {
         .map(normalize)
         .filter(Boolean);
 
-    const active = (response.agendas ?? []).filter(
+    const active = remoteAgendas.filter(
         (agenda) => !agenda.status || normalize(agenda.status) === "ativa",
     );
     const doctorMatches = active.filter((agenda) => {

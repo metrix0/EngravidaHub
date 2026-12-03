@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { supabase } from "@/lib/supabase/client";
+import { isExcludedClinisysDoctor } from "@/lib/clinisys/client";
 import { persistResolvedBookingTeams } from "@/lib/scheduling/bookingTeamProcessor";
 import {
     markClinisysScheduleCancelled,
@@ -113,6 +114,9 @@ export async function POST(request: Request) {
         }
 
         const appointment = body.appointment;
+        if (isExcludedClinisysDoctor(appointment.doctorName)) {
+            return NextResponse.json({ ok: true, skipped: true });
+        }
         const match = await resolveHubUnitDoctor(appointment.unitName, appointment.doctorName);
         if (!match) {
             return NextResponse.json({

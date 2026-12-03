@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { listClinisysAgendas, listClinisysAvailabilityByAgenda, listClinisysProcedures } from "@/lib/clinisys/client";
+import { EXCLUDED_CLINISYS_AGENDA_ID, isExcludedClinisysDoctor, listClinisysAgendas, listClinisysAvailabilityByAgenda, listClinisysProcedures } from "@/lib/clinisys/client";
 import { supabase } from "@/lib/supabase/client";
 
 export const runtime = "nodejs";
@@ -51,9 +51,10 @@ export async function GET(request: Request) {
         const { data, error } = await supabase
             .from("clinisys_agendas")
             .select("external_id, procedures, unit_id, doctor_id, unit_name, doctor_name, slot_duration_minutes, working_hours, exceptions, updated_at")
-            .eq("active", true);
+            .eq("active", true)
+            .neq("external_id", EXCLUDED_CLINISYS_AGENDA_ID);
         if (error) throw error;
-        const agendas = (data ?? []) as Agenda[];
+        const agendas = ((data ?? []) as Agenda[]).filter(agenda => !isExcludedClinisysDoctor(agenda.doctor_name));
         const saved = new Map(agendas.map(agenda => [agenda.external_id, agenda]));
         const [remote, linkResult] = await Promise.all([
             pacedClinisysRequest(() => listClinisysAgendas()),
