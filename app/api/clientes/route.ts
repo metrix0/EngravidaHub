@@ -78,7 +78,7 @@ export async function GET(request: Request) {
             { data: directBookings, error: bookingsError },
         ] = await Promise.all([
             supabase
-                .from("clientes_list")
+                .from("clients")
                 .select(
                     `
                     id,
