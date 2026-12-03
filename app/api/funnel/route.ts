@@ -133,7 +133,7 @@ export async function GET(request: Request) {
         const eventsByClient = groupEventsByClient(events);
         const appointmentsByClient = groupAppointmentsByClient(appointments);
         const pageClientsById = new Map(
-            pageClientsResult.clients.map((client) => [client.id, client]),
+            pageClientsResult.clients.map((client: FunnelClient): [string, FunnelClient] => [client.id, client]),
         );
         const enrichedClients: FunnelCardClient[] = clientIds.flatMap((clientId) => {
             const client = pageClientsById.get(clientId);
