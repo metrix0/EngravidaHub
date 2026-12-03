@@ -1018,20 +1018,22 @@ function AgendaDayNoteForm({
                 placeholder="Escreva a nota..."
                 className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-brand disabled:opacity-60"
             />
-            <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
-                <input
-                    type="checkbox"
-                    checked={blocksFirstEvaluation}
-                    onChange={event => setEvaluationAction(event.target.checked ? "block" : "none")}
-                    disabled={saving}
-                    className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
-                />
-                Bloquear 1ª avaliação
-            </label>
-            <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
-                <input type="checkbox" checked={opensFirstEvaluation} onChange={event => setEvaluationAction(event.target.checked ? "open" : "none")} disabled={saving} className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed" />
-                Abrir 1ª avaliação
-            </label>
+            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
+                    <input
+                        type="checkbox"
+                        checked={blocksFirstEvaluation}
+                        onChange={event => setEvaluationAction(event.target.checked ? "block" : "none")}
+                        disabled={saving}
+                        className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
+                    />
+                    Bloquear 1ª avaliação
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
+                    <input type="checkbox" checked={opensFirstEvaluation} onChange={event => setEvaluationAction(event.target.checked ? "open" : "none")} disabled={saving} className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed" />
+                    Abrir 1ª avaliação
+                </label>
+            </div>
             {hasScope ? (
                 <div className="mt-2 grid grid-cols-1 gap-2 motion-safe:animate-[modal-pop_180ms_cubic-bezier(0.16,1,0.3,1)] sm:grid-cols-2">
                     <DropdownSelect
