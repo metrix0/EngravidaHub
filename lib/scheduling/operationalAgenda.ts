@@ -169,7 +169,7 @@ export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; ap
             byUnit.map(unit => ({ id: unit.unitId, name: unit.unitName })),
             byDoctor.map(doctor => ({ id: doctor.doctorId, unit_id: doctor.unitId, name: doctor.doctorName })),
             input.raFirstEvaluationCounts, true,
-            slot => publishedSlots.has(slot.id) && !(input.firstEvaluationOpenings?.[firstEvaluationBlockKey(slot.unitId, slot.doctorId, slot.date)]?.length && (input.blockedEvaluationRanges?.get(firstEvaluationBlockKey(slot.unitId, slot.doctorId, slot.date)) ?? []).some(range => {
+            (slot, explicitOpening) => (explicitOpening || publishedSlots.has(slot.id)) && !(input.firstEvaluationOpenings?.[firstEvaluationBlockKey(slot.unitId, slot.doctorId, slot.date)]?.length && (input.blockedEvaluationRanges?.get(firstEvaluationBlockKey(slot.unitId, slot.doctorId, slot.date)) ?? []).some(range => {
                 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
                 return Date.parse(slot.startsAt) < zonedDateTimeToEpoch(slot.date, clock(range.end), "America/Sao_Paulo") && Date.parse(slot.endsAt) > zonedDateTimeToEpoch(slot.date, clock(range.start), "America/Sao_Paulo");
             })) && !(appointmentsByDoctor.get(`${slot.unitId}:${slot.doctorId}`) ?? []).some(appointment =>

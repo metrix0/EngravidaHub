@@ -32,7 +32,7 @@ export function filterRaFreeSlots(
     doctors: Pick<SchedulingDoctorOption, "id" | "unit_id" | "name">[],
     firstEvaluations: Record<string, number> = {},
     limitQuotas = false,
-    isAvailable?: (slot: AgendaFreeSlot) => boolean,
+    isAvailable?: (slot: AgendaFreeSlot, explicitOpening?: boolean) => boolean,
     datedPeriods: FirstEvaluationOpenings = {},
     explicitOpenings: FirstEvaluationOpenings = {},
     skipRegularSunday = false,
@@ -96,14 +96,31 @@ export function filterRaFreeSlots(
         }
         // One-off openings add capacity beyond the recurring rule and its quotas,
         // but never manufacture physical availability or overlap another offered slot.
-        if (openings.length) for (const startsAt of [...new Set(group.map(slot => Date.parse(slot.startsAt)))].sort((a, b) => a - b)) {
+        const openingStarts = new Set<number>();
+        if (openings.length) {
+            for (const slot of group) openingStarts.add(Date.parse(slot.startsAt));
+            // Use the opening's own 15-minute grid as well as source starts.
+            // A start need not coincide with a packed physical slot boundary.
+            for (const period of openings) {
+                const from = minutes(period.startsAt), to = minutes(period.endsAt);
+                for (const interval of contiguous) {
+                    const freeFrom = anchorMinutes + (interval.start - anchorEpoch) / 60_000;
+                    const freeTo = anchorMinutes + (interval.end - anchorEpoch) / 60_000;
+                    const start = from + Math.max(0, Math.ceil((freeFrom - from) / 15)) * 15;
+                    for (let clock = start; clock + duration <= Math.min(to, freeTo); clock += 15) {
+                        openingStarts.add(anchorEpoch + (clock - anchorMinutes) * 60_000);
+                    }
+                }
+            }
+        }
+        for (const startsAt of [...openingStarts].sort((a, b) => a - b)) {
             const startMinutes = anchorMinutes + (startsAt - anchorEpoch) / 60_000;
             const endsAt = startsAt + duration * 60_000;
             if (!openings.some(period => startMinutes >= minutes(period.startsAt) && startMinutes + duration <= minutes(period.endsAt))) continue;
             if (!contiguous.some(interval => interval.start <= startsAt && interval.end >= endsAt)) continue;
             if (dayCandidates.some(slot => Date.parse(slot.startsAt) < endsAt && Date.parse(slot.endsAt) > startsAt)) continue;
             const candidate = { ...first, id: first.unitId + ":" + first.doctorId + ":" + startsAt, startsAt: new Date(startsAt).toISOString(), endsAt: new Date(endsAt).toISOString(), durationMinutes: duration };
-            if (isAvailable && !isAvailable(candidate)) continue;
+            if (isAvailable && !isAvailable(candidate, true)) continue;
             dayCandidates.push(candidate);
         }
         eligible.push(...dayCandidates);
