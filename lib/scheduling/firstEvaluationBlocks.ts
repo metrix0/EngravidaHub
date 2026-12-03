@@ -1,6 +1,7 @@
 // lib/scheduling/firstEvaluationBlocks.ts
 import { isFirstEvaluationProcedure } from "@/lib/funnel/clinisysJourney";
 import { supabase } from "@/lib/supabase/client";
+import type { FirstEvaluationOpenings } from "./raAvailability";
 
 const calendarDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" });
 const calendarClock = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -88,4 +89,23 @@ export async function isFirstEvaluationBlocked(
     const to = calendarDate.format(new Date(endsAt.getTime() - 1));
     const blocks = await loadFirstEvaluationBlocks(from, to, [unitId], [doctorId]);
     return overlapsFirstEvaluationBlock(blocks, unitId, doctorId, startsAt, endsAt);
+}
+
+export async function loadFirstEvaluationOpenings(from: string, to: string, unitIds: string[], doctorIds: string[]): Promise<FirstEvaluationOpenings> {
+    let query = supabase.from("appointment_day_notes")
+        .select("unit_id, doctor_id, note_date, block_start_time, block_end_time")
+        .eq("opens_first_evaluation", true).gte("note_date", from).lte("note_date", to);
+    if (unitIds.length) query = query.in("unit_id", unitIds);
+    if (doctorIds.length) query = query.in("doctor_id", doctorIds);
+    const { data, error } = await query;
+    if (error) throw error;
+    const openings: FirstEvaluationOpenings = {};
+    for (const note of data ?? []) {
+        const key = firstEvaluationBlockKey(note.unit_id, note.doctor_id, note.note_date);
+        (openings[key] ??= []).push({
+            startsAt: note.block_start_time?.slice(0, 5) ?? "00:00",
+            endsAt: note.block_end_time?.slice(0, 5) ?? "24:00",
+        });
+    }
+    return openings;
 }

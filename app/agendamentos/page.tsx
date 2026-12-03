@@ -35,7 +35,7 @@ import type { RecoveryCandidate } from "@/lib/scheduling/slotRecoveryServer";
 import AgendaIndicators, { AGENDA_NOTE_COLOR, AgendaLegend } from "@/components/scheduling/AgendaIndicators";
 import { DetailsSidePanel } from "@/components/ui/DetailsSidePanel";
 import type { AgendaFreeSlot, OperationalAgendaReport } from "@/lib/scheduling/operationalAgenda";
-import { filterRaFreeSlots, type RaRules } from "@/lib/scheduling/raAvailability";
+import { filterRaFreeSlots, type RaRules, type FirstEvaluationOpenings } from "@/lib/scheduling/raAvailability";
 import WeekCalendar, {
     formatLocalDateKey,
 } from "@/components/scheduling/WeekCalendar";
@@ -61,7 +61,7 @@ const FORMAT_OPTIONS = [
 ];
 
 type RecoveryDetail = { filled: boolean; candidates: RecoveryCandidate[] };
-type DayNoteDraft = { text: string; blocksFirstEvaluation: boolean; unitId: string; doctorIds: string[]; blockStartTime: string | null; blockEndTime: string | null };
+type DayNoteDraft = { text: string; blocksFirstEvaluation: boolean; opensFirstEvaluation: boolean; unitId: string; doctorIds: string[]; blockStartTime: string | null; blockEndTime: string | null };
 
 export default function AppointmentsPage() {
     const { currentUser } = useCurrentUser();
@@ -89,7 +89,7 @@ export default function AppointmentsPage() {
     const recoveryFailures = useRef(new Map<number, number>());
     const [metricsOpen, setMetricsOpen] = useState(false);
     const [initialSlot, setInitialSlot] = useState<AgendaFreeSlot | null>(null);
-    const [agendaReport, setAgendaReport] = useState<(OperationalAgendaReport & { missingDoctors?: Array<{ doctorName: string }>; raFirstEvaluationCounts?: Record<string, number>; raRules?: RaRules }) | null>(null);
+    const [agendaReport, setAgendaReport] = useState<(OperationalAgendaReport & { missingDoctors?: Array<{ doctorName: string }>; raFirstEvaluationCounts?: Record<string, number>; raRules?: RaRules; firstEvaluationOpenings?: FirstEvaluationOpenings }) | null>(null);
     const [loadingReport, setLoadingReport] = useState(true);
     const [reportError, setReportError] = useState<string | null>(null);
     const [monthlyMetricsReport, setMonthlyMetricsReport] = useState<OperationalAgendaReport | null>(null);
@@ -169,7 +169,7 @@ export default function AppointmentsPage() {
 
     const raFreeSlots = useMemo(() =>
         raFilterValues.includes("enabled")
-            ? filterRaFreeSlots(agendaReport?.raRules ?? {}, agendaReport?.slots ?? [], units, doctors, agendaReport?.raFirstEvaluationCounts)
+            ? filterRaFreeSlots(agendaReport?.raRules ?? {}, agendaReport?.slots ?? [], units, doctors, agendaReport?.raFirstEvaluationCounts, false, undefined, {}, agendaReport?.firstEvaluationOpenings)
             : agendaReport?.slots ?? [],
         [raFilterValues, agendaReport, units, doctors],
     );
@@ -610,22 +610,24 @@ export default function AppointmentsPage() {
 
     async function handleSaveNote(draft: DayNoteDraft) {
         if (!noteDialog || noteSaving) return;
-        const { blocksFirstEvaluation, unitId, doctorIds, blockStartTime, blockEndTime } = draft;
+        const { blocksFirstEvaluation, opensFirstEvaluation, unitId, doctorIds, blockStartTime, blockEndTime } = draft;
+        const hasScope = blocksFirstEvaluation || opensFirstEvaluation;
         const text = draft.text.trim();
         const validHours = (blockStartTime === null && blockEndTime === null) ||
             (blockStartTime !== null && blockEndTime !== null && blockStartTime < blockEndTime);
-        if (!text || text.length > 500 || (blocksFirstEvaluation && (!unitId || !doctorIds.length || !validHours))) return;
+        if (!text || text.length > 500 || (hasScope && (!unitId || !doctorIds.length || !validHours))) return;
         const previous = noteDialog.note;
-        const scopeChanged = blocksFirstEvaluation && (
+        const scopeChanged = hasScope && (
             unitId !== previous?.unit_id || doctorIds.length !== 1 || doctorIds[0] !== previous?.doctor_id ||
             blockStartTime !== (previous?.block_start_time?.slice(0, 5) ?? null) ||
             blockEndTime !== (previous?.block_end_time?.slice(0, 5) ?? null)
         );
-        const blockChanged = blocksFirstEvaluation !== Boolean(previous?.blocks_first_evaluation) || scopeChanged;
+        const blockChanged = blocksFirstEvaluation !== Boolean(previous?.blocks_first_evaluation) || opensFirstEvaluation !== Boolean(previous?.opens_first_evaluation) || scopeChanged;
         if (previous && text === previous.text && !blockChanged) return;
         const blockUpdate = blockChanged ? {
             blocksFirstEvaluation,
-            ...(blocksFirstEvaluation ? { unitId, doctorIds, blockStartTime, blockEndTime } : {}),
+            opensFirstEvaluation,
+            ...(hasScope ? { unitId, doctorIds, blockStartTime, blockEndTime } : {}),
         } : {};
 
         setNoteSaving(true);
@@ -696,7 +698,7 @@ export default function AppointmentsPage() {
             if (!response.ok) {
                 throw new Error(json?.error ?? "Não foi possível excluir a nota.");
             }
-            if (note.blocks_first_evaluation) setReloadKey(current => current + 1);
+            if (note.blocks_first_evaluation || note.opens_first_evaluation) setReloadKey(current => current + 1);
         } catch (noteError) {
             setNotes(previous);
             window.alert(
@@ -860,7 +862,7 @@ export default function AppointmentsPage() {
                     month={weekStart.getMonth()}
                     weekDays={weekDays}
                     appointments={freeOnly ? [] : appointments}
-                    notes={freeOnly ? visibleNotes.filter(note => note.blocks_first_evaluation) : visibleNotes}
+                    notes={freeOnly ? visibleNotes.filter(note => note.blocks_first_evaluation || note.opens_first_evaluation) : visibleNotes}
                     blocks={freeOnly ? [] : agendaReport?.blocks ?? []}
                     freeSlots={freeOnly ? raFreeSlots : undefined}
                     doctorLoads={agendaReport?.byDoctor}
@@ -970,10 +972,13 @@ function AgendaDayNoteForm({
     onSave: (draft: DayNoteDraft) => void;
 }) {
     const [text, setText] = useState(note?.text ?? "");
-    const [blocksFirstEvaluation, setBlocksFirstEvaluation] = useState(Boolean(note?.blocks_first_evaluation));
+    const [evaluationAction, setEvaluationAction] = useState<"none" | "block" | "open">(note?.blocks_first_evaluation ? "block" : note?.opens_first_evaluation ? "open" : "none");
+    const blocksFirstEvaluation = evaluationAction === "block";
+    const opensFirstEvaluation = evaluationAction === "open";
+    const hasScope = evaluationAction !== "none";
     const [unitId, setUnitId] = useState(note?.unit_id ?? defaultUnitId);
-    const [doctorSelection, setDoctorSelection] = useState<string[] | null>(note?.blocks_first_evaluation && note.doctor_id ? [note.doctor_id] : null);
-    const [wholeDay, setWholeDay] = useState(Boolean(note?.blocks_first_evaluation && !note.block_start_time));
+    const [doctorSelection, setDoctorSelection] = useState<string[] | null>((note?.blocks_first_evaluation || note?.opens_first_evaluation) && note?.doctor_id ? [note.doctor_id] : null);
+    const [wholeDay, setWholeDay] = useState(Boolean((note?.blocks_first_evaluation || note?.opens_first_evaluation) && !note?.block_start_time));
     const [blockStartTime, setBlockStartTime] = useState(note?.block_start_time?.slice(0, 5) ?? "08:00");
     const [blockEndTime, setBlockEndTime] = useState(note?.block_end_time?.slice(0, 5) ?? "09:00");
     const selectedStart = wholeDay ? null : blockStartTime;
@@ -982,18 +987,18 @@ function AgendaDayNoteForm({
     const unitDoctors = doctors.filter(doctor => doctor.unit_id === unitId);
     const doctorIds = doctorSelection === null ? unitDoctors.map(doctor => doctor.id) : doctorSelection.filter(id => unitDoctors.some(doctor => doctor.id === id));
     const validScope = Boolean(unitId) && doctorIds.length > 0;
-    const blockChanged = blocksFirstEvaluation !== Boolean(note?.blocks_first_evaluation) ||
-        (blocksFirstEvaluation && (unitId !== note?.unit_id || doctorIds.length !== 1 || doctorIds[0] !== note?.doctor_id ||
+    const blockChanged = blocksFirstEvaluation !== Boolean(note?.blocks_first_evaluation) || opensFirstEvaluation !== Boolean(note?.opens_first_evaluation) ||
+        (hasScope && (unitId !== note?.unit_id || doctorIds.length !== 1 || doctorIds[0] !== note?.doctor_id ||
             selectedStart !== (note?.block_start_time?.slice(0, 5) ?? null) ||
             selectedEnd !== (note?.block_end_time?.slice(0, 5) ?? null)));
-    const canSave = !saving && Boolean(text.trim()) && (!blocksFirstEvaluation || (validScope && validHours)) &&
+    const canSave = !saving && Boolean(text.trim()) && (!hasScope || (validScope && validHours)) &&
         (text.trim() !== note?.text || blockChanged);
 
     return (
         <form
             onSubmit={(event) => {
                 event.preventDefault();
-                if (canSave) onSave({ text, blocksFirstEvaluation, unitId, doctorIds, blockStartTime: selectedStart, blockEndTime: selectedEnd });
+                if (canSave) onSave({ text, blocksFirstEvaluation, opensFirstEvaluation, unitId, doctorIds, blockStartTime: selectedStart, blockEndTime: selectedEnd });
             }}
         >
             <h2 className="pr-10 text-lg font-bold text-slate-950">
@@ -1017,13 +1022,17 @@ function AgendaDayNoteForm({
                 <input
                     type="checkbox"
                     checked={blocksFirstEvaluation}
-                    onChange={event => setBlocksFirstEvaluation(event.target.checked)}
+                    onChange={event => setEvaluationAction(event.target.checked ? "block" : "none")}
                     disabled={saving}
                     className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed"
                 />
                 Bloquear 1ª avaliação
             </label>
-            {blocksFirstEvaluation ? (
+            <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700">
+                <input type="checkbox" checked={opensFirstEvaluation} onChange={event => setEvaluationAction(event.target.checked ? "open" : "none")} disabled={saving} className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed" />
+                Abrir 1ª avaliação
+            </label>
+            {hasScope ? (
                 <div className="mt-2 grid grid-cols-1 gap-2 motion-safe:animate-[modal-pop_180ms_cubic-bezier(0.16,1,0.3,1)] sm:grid-cols-2">
                     <DropdownSelect
                         value={unitId}
@@ -1047,11 +1056,11 @@ function AgendaDayNoteForm({
                         disabled={saving || !unitId}
                     />
                     <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">
-                        Início do bloqueio
+                        {opensFirstEvaluation ? "Início da abertura" : "Início do bloqueio"}
                         <input type="time" step={900} value={blockStartTime} onChange={event => setBlockStartTime(event.target.value)} disabled={saving || wholeDay} className="h-11 w-full rounded-xl border border-border bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-brand disabled:opacity-60" />
                     </label>
                     <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">
-                        Fim do bloqueio
+                        {opensFirstEvaluation ? "Fim da abertura" : "Fim do bloqueio"}
                         <input type="time" step={900} value={blockEndTime} onChange={event => setBlockEndTime(event.target.value)} disabled={saving || wholeDay} className="h-11 w-full rounded-xl border border-border bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-brand disabled:opacity-60" />
                     </label>
                     <label className="flex items-center gap-2 text-xs font-medium text-slate-600 sm:col-span-2">

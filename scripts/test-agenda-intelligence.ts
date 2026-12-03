@@ -7,6 +7,7 @@ import { formatDoctorName } from "../lib/scheduling/formatDoctorName";
 import { AGENDA_REPORT_WIDGETS, agendaReportDashboardUrl } from "../lib/personal-dashboard/agendaReportWidgets";
 import { AGENDA_INTELLIGENCE_WIDGETS } from "../lib/personal-dashboard/agendaIntelligenceWidgets";
 import { buildOperationalAgenda, normalizeAgendaText } from "../lib/scheduling/operationalAgenda";
+import { filterRaFreeSlots } from "../lib/scheduling/raAvailability";
 import { monthlyAgendaCounts } from "../lib/scheduling/agendaReportMetrics";
 import { sectorBookingTeam, teamForAttendantName } from "../lib/scheduling/bookingOrigin";
 import { filterDashboardWidgetIds } from "../lib/personal-dashboard/registryExtended";
@@ -268,4 +269,18 @@ assert.equal(teamForAttendantName("Ana da Silva", originAttendants), "ra");
 assert.equal(teamForAttendantName("Ana", originAttendants), null);
 assert.equal(teamForAttendantName("Ana Maria Silva", [...originAttendants, { id: "other", name: "Ana Maria Silva", team: "unit" as const }]), "unit");
 assert.equal(teamForAttendantName("Ana Silva", [originAttendants[0], { id: "duplicate", name: "Ana Silva", team: "unit" as const }]), null);
+// Explicit openings add only physically available time on their exact date.
+const extraDate = "2026-10-05";
+const extraSlots = ["08:00", "08:45", "09:30"].map((clock, index) => ({
+    id: String(index), unitId: "u", unitName: "Bauru", doctorId: "d", doctorName: "Ana", date: extraDate,
+    startsAt: new Date(extraDate + "T" + clock + ":00-03:00").toISOString(),
+    endsAt: new Date(Date.parse(extraDate + "T" + clock + ":00-03:00") + 45 * 60_000).toISOString(), durationMinutes: 45,
+}));
+const extraUnits = [{ id: "u", name: "Bauru" }], extraDoctors = [{ id: "d", unit_id: "u", name: "Ana" }];
+const extraRules = { bauru: { ana: { duration: 45, days: { 1: ["08:00"] } } } };
+const extraOpenings = { ["u:d:" + extraDate]: [{ startsAt: "08:45", endsAt: "10:15" }] };
+assert.equal(filterRaFreeSlots(extraRules, extraSlots, extraUnits, extraDoctors).length, 1);
+assert.equal(filterRaFreeSlots(extraRules, extraSlots, extraUnits, extraDoctors, {}, false, undefined, {}, extraOpenings).length, 3);
+assert.equal(filterRaFreeSlots(extraRules, extraSlots.slice(0, 1), extraUnits, extraDoctors, {}, false, undefined, {}, extraOpenings).length, 1);
+assert.equal(filterRaFreeSlots({}, extraSlots, extraUnits, extraDoctors, {}, false, undefined, {}, extraOpenings).length, 2);
 console.log("Agenda intelligence and operational report regression checks passed.");
