@@ -221,7 +221,7 @@ export default function InboxPage() {
         currentAttendant.is_online;
 
     function changeThreadFilters(next: Partial<ThreadFilters>) {
-        const nextFilters = {...filters, ...next};
+        const nextFilters = {...threadListRef.current.filters, ...next};
         threadListRef.current = {filters: nextFilters, pages: 0, total: 0, request: null};
         setIsLoadingThreads(true);
         setHasMoreThreads(false);
@@ -551,8 +551,9 @@ export default function InboxPage() {
         forcedSelectionRef.current = { id: threadId, itemType: "thread" };
         selectedThreadRequestRef.current += 1;
 
-        const filtersChanged = status !== "open" || search !== "" || unreadOnly;
-        if (filtersChanged) changeThreadFilters({status: "open", search: "", unreadOnly: false});
+        const currentFilters = threadListRef.current.filters;
+        const filtersChanged = currentFilters.status !== "open" || currentFilters.search !== "";
+        if (filtersChanged) changeThreadFilters({status: "open", search: ""});
         setSelectedId(threadId);
         setSelectedItemType("thread");
         // A reply to a closed conversation reuses the current composer while the open thread loads.

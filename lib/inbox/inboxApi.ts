@@ -335,9 +335,10 @@ export async function fetchPreviousInboxConversation({
 }) {
     const params = new URLSearchParams({ before });
 
-    if (clientId) params.set("client_id", clientId);
     if (instagramUserId) {
         params.set("instagram_user_id", instagramUserId);
+    } else if (clientId) {
+        params.set("client_id", clientId);
     }
 
     const response = await fetch(`/api/inbox/history?${params.toString()}`, {

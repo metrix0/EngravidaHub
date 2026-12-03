@@ -531,9 +531,9 @@ async function hasOlderConversations({
         .order("started_at", { ascending: false })
         .limit(1);
 
-    query = clientId
-        ? query.eq("client_id", clientId)
-        : query.eq("instagram_user_id", instagramUserId);
+    query = instagramUserId
+        ? query.eq("instagram_user_id", instagramUserId)
+        : query.eq("client_id", clientId);
 
     const { data, error } = await query.maybeSingle();
 
