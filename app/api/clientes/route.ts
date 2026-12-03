@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabase } from "@/lib";
 import { invoiceStatusIsAuthorized, journeyInvoiceKind } from "@/lib/funnel/fullJourney";
 import { isTrackedWhatsappConversation } from "@/lib/funnel/whatsappTracking";
+import { isIsoDate } from "@/lib/dashboard/urlFilterParams";
 
 const FILTER_BATCH_SIZE = 100;
 const FILTER_PAGE_SIZE = 1000;
@@ -29,6 +30,53 @@ type LatestAttendantRow = {
     client_id: string;
     attendant_name: string | null;
 };
+
+async function loadPaginatedClients(params: URLSearchParams) {
+    const start = params.get("start");
+    const end = params.get("end");
+    const page = Number(params.get("page"));
+    if ((start !== null && !isIsoDate(start)) || (end !== null && !isIsoDate(end)) ||
+        (start && end && start > end) || !Number.isSafeInteger(page) || page < 1 || page > 1000000) {
+        return NextResponse.json({ error: "Invalid client listing parameters" }, { status: 400 });
+    }
+    const uuidValues = (key: string) => params.getAll(key).map(value =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+            ? value : "00000000-0000-0000-0000-000000000000");
+    const nextDay = end ? new Date(Date.parse(end + "T00:00:00Z") + 86400000).toISOString() : null;
+    const [{ data, error }, { data: stagesRaw, error: stagesError }, { data: funnels, error: funnelsError }] =
+        await Promise.all([
+            supabase.rpc("clientes_page_v1", {
+                p_page: page,
+                p_filters: {
+                    start_at: start ? start + "T00:00:00Z" : null,
+                    end_at: nextDay,
+                    search: params.get("search")?.trim() ?? "",
+                    unit_ids: uuidValues("unit"),
+                    stage_ids: uuidValues("stage"),
+                    closing_tags: params.getAll("closing_tag"),
+                    origins: params.getAll("origin"),
+                    tunnels: params.getAll("tunnel"),
+                    booking_channels: params.getAll("booking_channel"),
+                    paid_treatment: params.getAll("paid_treatment"),
+                    tracked_whatsapp: params.getAll("tracked_whatsapp"),
+                },
+            }),
+            supabase.from("funnel_stages").select("id,funnel_id,name,position,color").order("position", { ascending: true }),
+            supabase.from("funnels").select("id,name").order("name", { ascending: true }),
+        ]);
+    if (error || stagesError || funnelsError || !data) {
+        return NextResponse.json({
+            error: "Failed to load clients",
+            details: error ?? stagesError ?? funnelsError,
+        }, { status: 500 });
+    }
+    const funnelNameById = new Map((funnels ?? []).map(funnel => [funnel.id, funnel.name ?? null]));
+    const stages = (stagesRaw ?? []).map(stage => ({
+        ...stage,
+        funnel_name: funnelNameById.get(stage.funnel_id) ?? null,
+    }));
+    return NextResponse.json({ ...data, stages });
+}
 
 export async function GET(request: Request) {
     try {
@@ -70,6 +118,8 @@ export async function GET(request: Request) {
 
             return NextResponse.json({ clients: data ?? [] });
         }
+        if (searchParams.has("page")) return await loadPaginatedClients(searchParams);
+
         const [
             { data: clientsRaw, error: clientsError },
             { data: latestAttendants, error: attendantsError },
