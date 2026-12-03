@@ -29,7 +29,7 @@ const clientHelper = load('lib/inbox/schedulingClient.ts', {
 let tables, inserts, updates;
 function reset(linked = null) {
   tables = {
-    thread: [{ id: id(1), client_id: null, instagram_user_id: id(4), assigned_attendant_id: id(5), instagram_user: { client_id: linked, display_name: 'Ana Instagram', location: 'Bauru' } }],
+    thread: [{ id: id(1), channel: 'Instagram', client_id: null, instagram_user_id: id(4), assigned_attendant_id: id(5), instagram_user: { client_id: linked, display_name: 'Ana Instagram', location: 'Bauru' } }],
     instagram_users: [{ id: id(4), client_id: linked }],
     clients: linked ? [{ id: linked, name: 'Ana Silva', phone_identity: '5519988760900', street: 'Rua antiga', city: 'Bauru', units: null }] : [],
     units: [{ id: id(2), name: 'Bauru', active: true }], doctor_units: [], appointments: [], messages: [],
@@ -55,6 +55,11 @@ function query(table) {
     return (...args) => {
       if (key === 'eq' || key === 'is') conditions.push(row => row[args[0]] === args[1]);
       if (key === 'in') conditions.push(row => args[1].includes(row[args[0]]));
+      if (key === 'or') {
+        const match = /^channel\.in\.\(Instagram,Facebook\),assigned_attendant_id\.eq\.(.+)$/.exec(args[0]);
+        assert.ok(match, 'unsupported mock OR filter: ' + args[0]);
+        conditions.push(row => ['Instagram', 'Facebook'].includes(row.channel) || row.assigned_attendant_id === match[1]);
+      }
       if (key === 'lt') conditions.push(row => row[args[0]] < args[1]);
       if (key === 'gt') conditions.push(row => row[args[0]] > args[1]);
       if (key === 'lte') conditions.push(row => row[args[0]] <= args[1]);
@@ -72,7 +77,7 @@ function query(table) {
 const supabase = { from: query };
 const contextHelper = load('lib/inbox/schedulingData.ts');
 const next = { NextResponse: { json: (body, init = {}) => ({ body, status: init.status ?? 200 }) } };
-let online = true, integrationOk = true;
+let online = true, integrationOk = true, firstEvaluationBlocked = false;
 const route = load('app/api/scheduling/appointments/route.ts', {
   'next/server': next,
   '@/lib/attendants/getCurrentAttendantFromRequest': { getCurrentAttendantFromRequest: async () => ({ user: { id: id(6) }, attendant: { id: id(5), is_online: online } }) },
@@ -80,6 +85,7 @@ const route = load('app/api/scheduling/appointments/route.ts', {
   '@/lib/inbox/schedulingData': contextHelper,
   '@/lib/inbox/schedulingClient': clientHelper,
   '@/lib/scheduling/operationalAgendaServer': { enrichBookingTeams: async rows => rows },
+  '@/lib/scheduling/firstEvaluationBlocks': { FIRST_EVALUATION_BLOCKED: 'First evaluation blocked', isFirstEvaluationBlocked: async () => firstEvaluationBlocked },
   '@/lib/scheduling/appointmentServer': { APPOINTMENT_SELECT: '*', parseBrazilDate, validateDoctorForUnit: async () => true, fetchAppointmentById: async (_, key) => tables.appointments.find(row => row.id === key) },
   '@/lib/scheduling/appointmentAutomation': { buildAppointmentIntegrationPayload: (_, row) => row, sendAppointmentIntegration: async () => ({ ok: integrationOk }), moveClientToFivFirstStage: async ({clientId}) => ({ applied: !!clientId }) },
 });
@@ -371,7 +377,10 @@ async function testInboxTransfer() {
   const unlinked = await contextHelper.loadSchedulingContext(supabase, id(1), id(5));
   assert.equal(unlinked.client, null);
   assert.equal(unlinked.form.primary.fullName, 'Ana Instagram');
-  assert.equal(await contextHelper.loadSchedulingContext(supabase, id(1), id(999)), null);
+  assert.ok(await contextHelper.loadSchedulingContext(supabase, id(1), id(999)), 'social Inbox is shared');
+  tables.thread[0].channel = 'WhatsApp';
+  assert.equal(await contextHelper.loadSchedulingContext(supabase, id(1), id(999)), null, 'other channels require ownership');
+  tables.thread[0].channel = 'Instagram';
   const dataRoute = load('app/api/inbox/scheduling-data/route.ts', {
     'next/server': next,
     '@/lib/attendants/getCurrentAttendantFromRequest': { getCurrentAttendantFromRequest: async () => ({user:{id:id(6)},attendant:{id:id(5),is_online:true}}) },
@@ -381,6 +390,10 @@ async function testInboxTransfer() {
   assert.equal(schedulingData.status,200);
   assert.equal(schedulingData.body.client,null);
   assert.equal(schedulingData.body.contact.name,'Ana Instagram');
+  firstEvaluationBlocked = true;
+  assert.equal((await create()).status, 409, 'blocked first evaluations cannot be scheduled');
+  assert.equal(inserts.length, 0);
+  firstEvaluationBlocked = false;
   const created = await create(); // Neither selected client nor address is required.
   assert.equal(created.status, 201);
   assert.ok(created.body.appointment.client_id);
