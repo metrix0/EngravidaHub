@@ -87,6 +87,7 @@ type EventsDashboardData = {
 };
 
 type EventKpis = {
+    unique_first_evaluation_schedule_patients?: number;
     total_events: number;
     unique_events: number;
     sent_events: number;
@@ -455,9 +456,10 @@ function KpiSection({ data }: { data: EventsDashboardData }) {
                 <KpiContainer>
                     <KpiCard
                         icon={<Calendar size={26} />}
-                        label="Schedule"
-                        currentValue={getTypeCount(data, "schedule")}
-                        previousValue={getPreviousTypeCount(data, "schedule")}
+                        label="Schedule únicos enviados"
+                        currentValue={data.kpis.unique_first_evaluation_schedule_patients ?? null}
+                        previousValue={data.previous_kpis.unique_first_evaluation_schedule_patients ?? null}
+                        tooltipText="Pacientes únicos com envio bem-sucedido de Schedule para primeira avaliação de reprodução humana, pela data de criação do agendamento no CliniSYS. Exclui registros ocultos e não soma tentativas ou plataformas."
                         formatter={(value) => value.toLocaleString("pt-BR")}
                         color="purple"
                     />
