@@ -14,6 +14,7 @@ const createSchema = z.object({
     text: z.string().trim().min(1).max(500),
     color: z.string().regex(/^#[0-9a-f]{6}$/i).default("#f59e0b"),
     blocksFirstEvaluation: z.boolean().default(false),
+    opensFirstEvaluation: z.boolean().default(false),
     blockStartTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
     blockEndTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
 });
@@ -43,7 +44,7 @@ export async function GET(request: Request) {
         const { data, error } = await supabase
             .from("appointment_day_notes")
             .select(
-                "id, note_date, unit_id, doctor_id, text, color, blocks_first_evaluation, block_start_time, block_end_time, created_at, updated_at",
+                "id, note_date, unit_id, doctor_id, text, color, blocks_first_evaluation, opens_first_evaluation, block_start_time, block_end_time, created_at, updated_at",
             )
             .gte("note_date", start)
             .lt("note_date", end)
@@ -82,10 +83,12 @@ export async function POST(request: Request) {
             );
         }
 
-        const doctorIds = parsed.data.blocksFirstEvaluation
+        if (parsed.data.blocksFirstEvaluation && parsed.data.opensFirstEvaluation) return NextResponse.json({ ok: false, error: "Selecione apenas uma ação para a 1ª avaliação." }, { status: 400 });
+        const hasScope = parsed.data.blocksFirstEvaluation || parsed.data.opensFirstEvaluation;
+        const doctorIds = hasScope
             ? [...new Set(parsed.data.doctorIds ?? (parsed.data.doctorId ? [parsed.data.doctorId] : []))]
             : [parsed.data.doctorId ?? null];
-        if (parsed.data.blocksFirstEvaluation) {
+        if (hasScope) {
             const { blockStartTime, blockEndTime } = parsed.data;
             if ((blockStartTime == null) !== (blockEndTime == null) ||
                 (blockStartTime != null && blockEndTime != null && blockStartTime >= blockEndTime)) {
@@ -106,12 +109,13 @@ export async function POST(request: Request) {
                 text: parsed.data.text,
                 color: parsed.data.color,
                 blocks_first_evaluation: parsed.data.blocksFirstEvaluation,
-                block_start_time: parsed.data.blocksFirstEvaluation ? parsed.data.blockStartTime ?? null : null,
-                block_end_time: parsed.data.blocksFirstEvaluation ? parsed.data.blockEndTime ?? null : null,
+                opens_first_evaluation: parsed.data.opensFirstEvaluation,
+                block_start_time: hasScope ? parsed.data.blockStartTime ?? null : null,
+                block_end_time: hasScope ? parsed.data.blockEndTime ?? null : null,
                 created_by: user.id,
             })))
             .select(
-                "id, note_date, unit_id, doctor_id, text, color, blocks_first_evaluation, block_start_time, block_end_time, created_at, updated_at",
+                "id, note_date, unit_id, doctor_id, text, color, blocks_first_evaluation, opens_first_evaluation, block_start_time, block_end_time, created_at, updated_at",
             );
 
         if (error) throw error;

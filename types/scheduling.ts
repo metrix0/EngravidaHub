@@ -144,6 +144,7 @@ export type AppointmentDayNote = {
     text: string;
     color: string;
     blocks_first_evaluation: boolean;
+    opens_first_evaluation?: boolean;
     block_start_time: string | null;
     block_end_time: string | null;
     created_at: string;

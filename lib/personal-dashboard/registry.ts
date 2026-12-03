@@ -130,7 +130,7 @@ export const DASHBOARD_WIDGETS = [
     { id: "eventos.meta_ads", title: "Meta Ads", kind: "kpi", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },
     { id: "eventos.google_ads", title: "Google Ads", kind: "kpi", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },
     { id: "eventos.qualified_lead", title: "Qualified Lead", kind: "kpi", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },
-    { id: "eventos.schedule", title: "Schedule", kind: "kpi", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },
+    { id: "eventos.schedule", title: "Schedule únicos enviados", kind: "kpi", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },
     { id: "eventos.falhas_envio", title: "Falhas no envio", kind: "kpi", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },
     { id: "eventos.eventos_dia", title: "Eventos enviados por dia", kind: "chart", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },
     { id: "eventos.eventos_tipo", title: "Eventos por tipo", kind: "chart", source: "eventos", sourcePath: "/eventos", permissionTab: "eventos", supportedFilters: EVENTOS_FILTERS },

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { listClinisysProcedures } from "@/lib/clinisys/client";
+import { isExcludedClinisysAgenda, isExcludedClinisysDoctor, listClinisysProcedures } from "@/lib/clinisys/client";
 import { resolveHubUnitDoctor, verifyClinisysWebhook } from "@/lib/clinisys/webhook";
 import { supabase } from "@/lib/supabase/client";
 
@@ -124,6 +124,10 @@ export async function POST(request: Request) {
 
     try {
         const body = parsed.data;
+        if (isExcludedClinisysAgenda(body.externalId) ||
+            (body.event !== "agenda.deleted" && isExcludedClinisysDoctor(body.agenda.doctorName))) {
+            return NextResponse.json({ ok: true, skipped: true });
+        }
         if (body.event === "agenda.deleted") {
             const { error } = await supabase.from("clinisys_agendas").delete().eq("external_id", body.externalId);
             if (error) throw error;

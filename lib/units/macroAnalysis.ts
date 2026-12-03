@@ -346,7 +346,7 @@ async function loadEvidenceCards(row: UnitMacroAnalysis, evidence: EvidenceSelec
     if (record(result.output).ok !== true) return null;
     return result.cards.find((card) => card.type === "conversation") ?? null;
   }));
-  return loaded.filter((card): card is AssistantCard => card !== null);
+  return loaded.filter((card) => card !== null);
 }
 
 // One exact unit is mandatory. No implicit all-units mode or fuzzy PostgREST filter.

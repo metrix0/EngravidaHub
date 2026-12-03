@@ -163,6 +163,7 @@ type EventsData = {
 };
 
 type EventKpis = {
+    unique_first_evaluation_schedule_patients?: number;
     unique_events: number;
     sent_events: number;
     failed_events: number;
@@ -1015,12 +1016,16 @@ function renderEventos(id: string, data: EventsData | null) {
                 "pink",
             );
         case "eventos.schedule":
-            return eventKpi(
-                "Schedule",
-                typeCount("schedule"),
-                typeCount("schedule", true),
-                <Calendar size={26} />,
-                "purple",
+            return (
+                <KpiCard
+                    icon={<Calendar size={26} />}
+                    label="Schedule únicos enviados"
+                    currentValue={data.kpis.unique_first_evaluation_schedule_patients ?? null}
+                    previousValue={data.previous_kpis.unique_first_evaluation_schedule_patients ?? null}
+                    formatter={formatInteger}
+                    color="purple"
+                    tooltipText="Pacientes únicos com envio bem-sucedido de Schedule para primeira avaliação de reprodução humana, pela data de criação do agendamento no CliniSYS. Exclui registros ocultos e não soma tentativas ou plataformas."
+                />
             );
         case "eventos.falhas_envio":
             return (

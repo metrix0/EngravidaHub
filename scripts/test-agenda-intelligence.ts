@@ -7,6 +7,7 @@ import { formatDoctorName } from "../lib/scheduling/formatDoctorName";
 import { AGENDA_REPORT_WIDGETS, agendaReportDashboardUrl } from "../lib/personal-dashboard/agendaReportWidgets";
 import { AGENDA_INTELLIGENCE_WIDGETS } from "../lib/personal-dashboard/agendaIntelligenceWidgets";
 import { buildOperationalAgenda, normalizeAgendaText } from "../lib/scheduling/operationalAgenda";
+import { filterRaFreeSlots } from "../lib/scheduling/raAvailability";
 import { monthlyAgendaCounts } from "../lib/scheduling/agendaReportMetrics";
 import { sectorBookingTeam, teamForAttendantName } from "../lib/scheduling/bookingOrigin";
 import { filterDashboardWidgetIds } from "../lib/personal-dashboard/registryExtended";
@@ -268,4 +269,36 @@ assert.equal(teamForAttendantName("Ana da Silva", originAttendants), "ra");
 assert.equal(teamForAttendantName("Ana", originAttendants), null);
 assert.equal(teamForAttendantName("Ana Maria Silva", [...originAttendants, { id: "other", name: "Ana Maria Silva", team: "unit" as const }]), "unit");
 assert.equal(teamForAttendantName("Ana Silva", [originAttendants[0], { id: "duplicate", name: "Ana Silva", team: "unit" as const }]), null);
+// Explicit openings add only physically available time on their exact date.
+const extraDate = "2026-10-05";
+const extraSlots = ["08:00", "08:45", "09:30"].map((clock, index) => ({
+    id: String(index), unitId: "u", unitName: "Bauru", doctorId: "d", doctorName: "Ana", date: extraDate,
+    startsAt: new Date(extraDate + "T" + clock + ":00-03:00").toISOString(),
+    endsAt: new Date(Date.parse(extraDate + "T" + clock + ":00-03:00") + 45 * 60_000).toISOString(), durationMinutes: 45,
+}));
+const extraUnits = [{ id: "u", name: "Bauru" }], extraDoctors = [{ id: "d", unit_id: "u", name: "Ana" }];
+const extraRules = { bauru: { ana: { duration: 45, days: { 1: ["08:00"] } } } };
+const extraOpenings = { ["u:d:" + extraDate]: [{ startsAt: "08:45", endsAt: "10:15" }] };
+assert.equal(filterRaFreeSlots(extraRules, extraSlots, extraUnits, extraDoctors).length, 1);
+assert.equal(filterRaFreeSlots(extraRules, extraSlots, extraUnits, extraDoctors, {}, false, undefined, {}, extraOpenings).length, 3);
+assert.equal(filterRaFreeSlots(extraRules, extraSlots.slice(0, 1), extraUnits, extraDoctors, {}, false, undefined, {}, extraOpenings).length, 1);
+assert.equal(filterRaFreeSlots({}, extraSlots, extraUnits, extraDoctors, {}, false, undefined, {}, extraOpenings).length, 2);
+// A manually opened interval can start between the source slot boundaries.
+const shiftedOpenings = { ["u:d:" + extraDate]: [{ startsAt: "09:00", endsAt: "09:45" }] };
+const shiftedSlots = filterRaFreeSlots({}, extraSlots.slice(1), extraUnits, extraDoctors, {}, false, undefined, {}, shiftedOpenings);
+assert.deepEqual(shiftedSlots.map(slot => [slot.startsAt, slot.endsAt]), [["2026-10-05T12:00:00.000Z", "2026-10-05T12:45:00.000Z"]]);
+assert.equal(filterRaFreeSlots({}, extraSlots.slice(1, 2), extraUnits, extraDoctors, {}, false, undefined, {}, shiftedOpenings).length, 0);
+assert.equal(filterRaFreeSlots({}, extraSlots.slice(1), extraUnits, extraDoctors, {}, false, () => false, {}, shiftedOpenings).length, 0);
+const separatedSlots = [extraSlots[1], { ...extraSlots[2], startsAt: "2026-10-05T12:45:00.000Z", endsAt: "2026-10-05T13:30:00.000Z" }];
+assert.equal(filterRaFreeSlots({}, separatedSlots, extraUnits, extraDoctors, {}, false, undefined, {}, shiftedOpenings).length, 0);
+const snapshotAgenda = { ...agenda, unit_id: "u", unit_name: "Bauru", doctor_id: "d", doctor_name: "Ana",
+    procedures: [{ id: "evaluation", name: "1ª avaliação reprodução humana" }],
+    availability_snapshot: { procedureId: "evaluation", syncedAt: new Date(now).toISOString(), dateFrom: extraDate, dateTo: extraDate,
+        slots: [{ data: "05/10/2026", inicio: "08:45", termino: "09:30" }, { data: "05/10/2026", inicio: "09:30", termino: "10:15" }] } };
+const shiftedReport = { ...operationalBase, agendas: [snapshotAgenda], includeHistory: false, reportAvailability: true, firstEvaluationOpenings: shiftedOpenings };
+assert.deepEqual(buildOperationalAgenda(shiftedReport).slots.map(slot => slot.startsAt), ["2026-10-05T12:00:00.000Z"]);
+assert.equal(buildOperationalAgenda({ ...shiftedReport, firstEvaluationOpenings: {} }).slots.length, 0);
+assert.equal(buildOperationalAgenda({ ...shiftedReport, firstEvaluationOpenings: {}, raRules: { bauru: { ana: { duration: 45, days: { 1: ["09:00"] } } } } }).slots.length, 0);
+assert.equal(buildOperationalAgenda({ ...shiftedReport, blockedEvaluationRanges: new Map([["u:d:" + extraDate, [{ start: 9 * 60, end: 9 * 60 + 45 }]]]) }).slots.length, 0);
+assert.equal(buildOperationalAgenda({ ...shiftedReport, appointments: [{ ...appointment("busy", "09:15", "09:30"), unit_id: "u", doctor_id: "d" }] }).slots.length, 0);
 console.log("Agenda intelligence and operational report regression checks passed.");

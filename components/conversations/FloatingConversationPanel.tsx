@@ -224,7 +224,8 @@ export function FloatingConversationPanel() {
   const currentUserId = currentUser?.user?.id ?? null;
   const currentUserName = currentUser?.user?.name ?? "Você";
   const assistantAllowed = Boolean(
-    currentUser?.permission?.active &&
+    currentUser?.user &&
+    currentUser.permission?.active &&
     currentUser.permission.allowed_tabs.includes("assistente"),
   );
 
@@ -250,7 +251,9 @@ export function FloatingConversationPanel() {
   const [tickets, setTickets] = useState<SavedTicketTarget[]>([]);
   const [hiddenInternalConversationIds, setHiddenInternalConversationIds] =
     useState<string[]>([]);
-  const [selected, setSelected] = useState<SelectedChat>(null);
+  const [selectedChat, setSelected] = useState<SelectedChat>(null);
+  const selected =
+    !assistantAllowed && selectedChat?.kind === "assistant" ? null : selectedChat;
   const [pendingOpen, setPendingOpen] = useState<PendingChatOpen | null>(null);
 
   const [ticketData, setTicketData] =
@@ -314,6 +317,26 @@ export function FloatingConversationPanel() {
   useEffect(() => {
     selectedRef.current = selected;
   }, [selected]);
+
+  useEffect(() => {
+    if (assistantAllowed || selectedChat?.kind !== "assistant") return;
+
+    if (showTimerRef.current !== null) {
+      window.clearTimeout(showTimerRef.current);
+      showTimerRef.current = null;
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    selectedRef.current = null;
+    visibleRef.current = false;
+    collapsedRef.current = false;
+    setSelected(null);
+    setVisible(false);
+    setCollapsed(false);
+    setRailCollapsed(true);
+  }, [assistantAllowed, selectedChat]);
 
   useEffect(() => {
     collapsedRef.current = collapsed;

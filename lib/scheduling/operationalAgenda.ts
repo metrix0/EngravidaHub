@@ -1,7 +1,7 @@
 // lib/scheduling/operationalAgenda.ts
 import { zonedDateTimeToEpoch, hasFreshClinisysAvailabilitySnapshot, replicatedAgendaCapacity, replicatedAgendaRestrictions, type AgendaRow } from "@/lib/clinisys/replicatedAvailability";
 import { mergeIntervals } from "@/lib/scheduling/agendaIntelligence";
-import { filterRaFreeSlots, type RaRules } from "./raAvailability";
+import { filterRaFreeSlots, type RaRules, type FirstEvaluationOpenings } from "./raAvailability";
 import { firstEvaluationBlockKey, type FirstEvaluationBlocks } from "./firstEvaluationBlocks";
 
 import type { BookingTeam } from "@/lib/scheduling/bookingOrigin";
@@ -51,7 +51,7 @@ function sum(rows: AgendaCounts[]) {
     return result;
 }
 
-export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; appointments: OperationalAppointment[]; start: string; end: string; reportDate?: string; now?: number; includeHistory?: boolean; reportAvailability?: boolean; raRules?: RaRules; raFirstEvaluationCounts?: Record<string, number>; blockedEvaluationRanges?: FirstEvaluationBlocks }) {
+export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; appointments: OperationalAppointment[]; start: string; end: string; reportDate?: string; now?: number; includeHistory?: boolean; reportAvailability?: boolean; raRules?: RaRules; raFirstEvaluationCounts?: Record<string, number>; blockedEvaluationRanges?: FirstEvaluationBlocks; firstEvaluationOpenings?: FirstEvaluationOpenings }) {
     const now = input.now ?? Date.now(), reportDate = input.reportDate ?? agendaDate(now);
     const reportNow = input.reportAvailability ? epoch(reportDate) : reportDate === agendaDate(now) ? now : epoch(reportDate);
     const historyStart = [input.includeHistory === false ? agendaMonthStart(input.start) : agendaMonthStart(input.start, -6), agendaWeekStart(reportDate)].sort()[0];
@@ -154,7 +154,7 @@ export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; ap
         for (const slot of snapshot?.slots ?? []) {
             const [day, month, year] = slot.data.split("/");
             const date = `${year}-${month}-${day}`;
-            if (date < reportDate || new Date(`${date}T12:00:00Z`).getUTCDay() === 0 || !verifiedReportAgenda(agenda, date, now)) continue;
+            if (date < reportDate || (new Date(`${date}T12:00:00Z`).getUTCDay() === 0 && !input.firstEvaluationOpenings?.[`${agenda.unit_id}:${agenda.doctor_id}:${date}`]?.length) || !verifiedReportAgenda(agenda, date, now)) continue;
             const timezone = agenda.timezone || "America/Sao_Paulo";
             const startsAt = zonedDateTimeToEpoch(date, slot.inicio, timezone);
             const endsAt = zonedDateTimeToEpoch(date, slot.termino, timezone);
@@ -169,9 +169,12 @@ export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; ap
             byUnit.map(unit => ({ id: unit.unitId, name: unit.unitName })),
             byDoctor.map(doctor => ({ id: doctor.doctorId, unit_id: doctor.unitId, name: doctor.doctorName })),
             input.raFirstEvaluationCounts, true,
-            slot => publishedSlots.has(slot.id) && !(appointmentsByDoctor.get(`${slot.unitId}:${slot.doctorId}`) ?? []).some(appointment =>
+            (slot, explicitOpening) => (explicitOpening || publishedSlots.has(slot.id)) && !(input.firstEvaluationOpenings?.[firstEvaluationBlockKey(slot.unitId, slot.doctorId, slot.date)]?.length && (input.blockedEvaluationRanges?.get(firstEvaluationBlockKey(slot.unitId, slot.doctorId, slot.date)) ?? []).some(range => {
+                const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+                return Date.parse(slot.startsAt) < zonedDateTimeToEpoch(slot.date, clock(range.end), "America/Sao_Paulo") && Date.parse(slot.endsAt) > zonedDateTimeToEpoch(slot.date, clock(range.start), "America/Sao_Paulo");
+            })) && !(appointmentsByDoctor.get(`${slot.unitId}:${slot.doctorId}`) ?? []).some(appointment =>
                 Date.parse(appointment.starts_at) < Date.parse(slot.endsAt) && Date.parse(appointment.ends_at) > Date.parse(slot.startsAt)),
-            datedPeriods).filter(slot => {
+            datedPeriods, input.firstEvaluationOpenings, true).filter(slot => {
                 const key = `${slot.unitId}:${slot.doctorId}:${slot.date}`;
                 if (Date.parse(slot.startsAt) < (consultationEnds.get(key) ?? 0)) return false;
                 consultationEnds.set(key, Date.parse(slot.endsAt));

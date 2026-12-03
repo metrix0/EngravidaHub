@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabase/client";
 const updateSchema = z.object({
     text: z.string().trim().min(1).max(500),
     blocksFirstEvaluation: z.boolean().optional(),
+    opensFirstEvaluation: z.boolean().optional(),
     unitId: z.string().uuid().optional(),
     doctorId: z.string().uuid().optional(),
     doctorIds: z.array(z.string().uuid()).min(1).optional(),
@@ -39,18 +40,21 @@ export async function PATCH(
             );
         }
 
-        const { text, blocksFirstEvaluation, unitId, doctorId, doctorIds, blockStartTime, blockEndTime } = parsed.data;
+        const { text, blocksFirstEvaluation, opensFirstEvaluation, unitId, doctorId, doctorIds, blockStartTime, blockEndTime } = parsed.data;
         const updates: Record<string, string | boolean | null> = { text };
         let expectedUpdatedAt: string | undefined;
-        if (blocksFirstEvaluation !== undefined) {
+        if (blocksFirstEvaluation !== undefined || opensFirstEvaluation !== undefined) {
             const current = await loadNoteScope(noteId);
             if (!current) return NextResponse.json({ ok: false, error: "Nota não encontrada." }, { status: 404 });
             expectedUpdatedAt = current.updated_at;
-            if (current.blocks_first_evaluation && (!blocksFirstEvaluation || (unitId && unitId !== current.unit_id))) {
+            const block = blocksFirstEvaluation ?? (opensFirstEvaluation === true ? false : current.blocks_first_evaluation);
+            const open = opensFirstEvaluation ?? (blocksFirstEvaluation === true ? false : current.opens_first_evaluation);
+            if (block && open) return NextResponse.json({ ok: false, error: "Selecione apenas uma ação para a 1ª avaliação." }, { status: 400 });
+            if ((current.blocks_first_evaluation || current.opens_first_evaluation) && (!(block || open) || (unitId && unitId !== current.unit_id))) {
                 const denied = await checkDayNoteBlockAccess(current.unit_id, current.doctor_id, false);
                 if (denied) return denied;
             }
-            if (blocksFirstEvaluation) {
+            if (block || open) {
                 const selectedUnit = unitId ?? current.unit_id;
                 const selectedDoctors = [...new Set(doctorIds ?? [doctorId ?? current.doctor_id])];
                 if (current.doctor_id && selectedDoctors.includes(current.doctor_id)) {
@@ -78,6 +82,7 @@ export async function PATCH(
                         p_start: selectedStart,
                         p_end: selectedEnd,
                         p_created_by: user.id,
+                        p_opens_first_evaluation: open,
                     });
                     if (error) throw error;
                     if (!data?.length) return NextResponse.json({ ok: false, error: "A nota foi alterada. Recarregue a agenda." }, { status: 409 });
@@ -93,7 +98,8 @@ export async function PATCH(
                 updates.block_start_time = null;
                 updates.block_end_time = null;
             }
-            updates.blocks_first_evaluation = blocksFirstEvaluation;
+            updates.blocks_first_evaluation = block;
+            updates.opens_first_evaluation = open;
         }
 
         let update = supabase
@@ -103,7 +109,7 @@ export async function PATCH(
         if (expectedUpdatedAt) update = update.eq("updated_at", expectedUpdatedAt);
         const { data, error } = await update
             .select(
-                "id, note_date, unit_id, doctor_id, text, color, blocks_first_evaluation, block_start_time, block_end_time, created_at, updated_at",
+                "id, note_date, unit_id, doctor_id, text, color, blocks_first_evaluation, opens_first_evaluation, block_start_time, block_end_time, created_at, updated_at",
             )
             .maybeSingle();
 
@@ -133,7 +139,7 @@ export async function DELETE(
 
         const current = await loadNoteScope(noteId);
         if (!current) return NextResponse.json({ ok: true });
-        if (current.blocks_first_evaluation) {
+        if (current.blocks_first_evaluation || current.opens_first_evaluation) {
             const denied = await checkDayNoteBlockAccess(current.unit_id, current.doctor_id, false);
             if (denied) return denied;
         }
@@ -155,7 +161,7 @@ export async function DELETE(
 
 async function loadNoteScope(noteId: string) {
     const { data, error } = await supabase.from("appointment_day_notes")
-        .select("unit_id, doctor_id, blocks_first_evaluation, block_start_time, block_end_time, updated_at")
+        .select("unit_id, doctor_id, blocks_first_evaluation, opens_first_evaluation, block_start_time, block_end_time, updated_at")
         .eq("id", noteId).maybeSingle();
     if (error) throw error;
     return data;

@@ -77,6 +77,8 @@ export default function WeekCalendar(props: Props) {
     const [resize, setResize] = useState<{ id: string; end: string } | null>(null);
     const [expandedGroup, setExpandedGroup] = useState<CalendarAppointment[] | null>(null);
     const [expandedFreeSlots, setExpandedFreeSlots] = useState<AgendaFreeSlot[] | null>(null);
+    const [expandedNoteIds, setExpandedNoteIds] = useState<string[]>([]);
+    const expandedNotes = props.notes.filter(note => expandedNoteIds.includes(note.id));
     const [hovered, setHovered] = useState<string | null>(null);
     const [cursorGuide, setCursorGuide] = useState<{
         dayKey: string;
@@ -88,18 +90,21 @@ export default function WeekCalendar(props: Props) {
     const freeOnly = props.freeSlots !== undefined;
     const loads = useMemo(() => new Map((props.doctorLoads ?? []).map(load => [`${load.unitId}:${load.doctorId}`, load])), [props.doctorLoads]);
     function dayNoteBlockLabel(note: AppointmentDayNote) {
+        if (note.opens_first_evaluation) return note.block_start_time && note.block_end_time
+            ? `1ª avaliação aberta · ${note.block_start_time.slice(0, 5)}–${note.block_end_time.slice(0, 5)}`
+            : "1ª avaliação aberta";
         return note.block_start_time && note.block_end_time
             ? `1ª avaliação · ${note.block_start_time.slice(0, 5)}–${note.block_end_time.slice(0, 5)}`
             : "1ª avaliação bloqueada";
     }
     function dayNoteDetails(note: AppointmentDayNote) {
-        if (!note.blocks_first_evaluation) return <span className="break-words">{note.text}</span>;
+        if (!note.blocks_first_evaluation && !note.opens_first_evaluation) return <span className="break-words">{note.text}</span>;
         const scope = loads.get(`${note.unit_id}:${note.doctor_id}`);
         const doctor = props.noteDoctors?.find(item => item.id === note.doctor_id)?.name ?? scope?.doctorName;
         const unit = props.noteUnits?.find(item => item.id === note.unit_id)?.name ?? scope?.unitName;
         return (
             <span className="block break-words">
-                <span className="mb-1 block font-bold text-slate-800">1ª avaliação bloqueada</span>
+                <span className="mb-1 block font-bold text-slate-800">{note.opens_first_evaluation ? "1ª avaliação aberta" : "1ª avaliação bloqueada"}</span>
                 <span className="block"><strong>Médico:</strong> {doctor ?? "Não disponível"}</span>
                 <span className="block"><strong>Unidade:</strong> {unit ?? "Não disponível"}</span>
                 <span className="block"><strong>Horário:</strong> {note.block_start_time && note.block_end_time ? `${note.block_start_time.slice(0, 5)}–${note.block_end_time.slice(0, 5)}` : "Dia inteiro"}</span>
@@ -107,6 +112,36 @@ export default function WeekCalendar(props: Props) {
             </span>
         );
     }
+    function groupDayNotes(notes: AppointmentDayNote[]) {
+        const groups = new Map<string, AppointmentDayNote[]>();
+        for (const note of notes) {
+            const key = (note.blocks_first_evaluation || note.opens_first_evaluation) ? dayNoteBlockLabel(note) : `note:${note.id}`;
+            const group = groups.get(key);
+            if (group) group.push(note);
+            else groups.set(key, [note]);
+        }
+        return [...groups.values()];
+    }
+
+    function dayNoteGroupLabel(group: AppointmentDayNote[], regularLabel: string) {
+        const note = group[0];
+        if (!note.blocks_first_evaluation && !note.opens_first_evaluation) return regularLabel;
+        const label = dayNoteBlockLabel(note);
+        return group.length > 1 ? `${group.length} × ${label}` : label;
+    }
+
+    function dayNoteGroupDetails(group: AppointmentDayNote[]) {
+        if (group.length === 1) return dayNoteDetails(group[0]);
+        return <span className="block max-h-72 space-y-2 overflow-y-auto overscroll-contain">
+            {group.map(note => <span key={note.id} className="block border-t border-slate-100 pt-2 first:border-t-0 first:pt-0">{dayNoteDetails(note)}</span>)}
+        </span>;
+    }
+
+    function openDayNoteGroup(group: AppointmentDayNote[]) {
+        if (group.length === 1) void props.onEditNote(group[0]);
+        else setExpandedNoteIds(group.map(note => note.id));
+    }
+
     const freeSlotsByDay = useMemo(() => {
         const grouped = new Map<string, AgendaFreeSlot[]>();
         (props.freeSlots ?? []).forEach(slot => grouped.set(slot.date, [...(grouped.get(slot.date) ?? []), slot]));
@@ -316,9 +351,9 @@ export default function WeekCalendar(props: Props) {
                                 const items = appointmentsByDay.get(key) ?? [];
                                 const slots = freeSlotsByDay.get(key) ?? [];
                                 const notes = notesByDay.get(key) ?? [];
-                                const regularNote = notes.find(note => !note.blocks_first_evaluation);
+                                const regularNote = notes.find(note => !note.blocks_first_evaluation && !note.opens_first_evaluation);
                                 const displayedNotes = [
-                                    ...notes.filter(note => note.blocks_first_evaluation),
+                                    ...notes.filter(note => note.blocks_first_evaluation || note.opens_first_evaluation),
                                     ...(regularNote ? [regularNote] : []),
                                 ];
                                 const today = key === formatLocalDateKey(new Date());
@@ -362,7 +397,7 @@ export default function WeekCalendar(props: Props) {
                                             </InfoTooltip>
                                         )}
                                     </>}
-                                    {displayedNotes.map(note => <div key={note.id} className="[&>span]:w-full [&>span>span]:w-full"><InfoTooltip portal text={dayNoteDetails(note)}><button type="button" onClick={() => void props.onEditNote(note)} className="mt-1 block w-full truncate rounded bg-amber-50 px-1.5 py-1 text-left text-xs text-amber-700">{note.blocks_first_evaluation ? dayNoteBlockLabel(note) : "Nota do dia"}</button></InfoTooltip></div>)}
+                                    {groupDayNotes(displayedNotes).map(group => <div key={group[0].id} className="[&>span]:w-full [&>span>span]:w-full"><InfoTooltip portal text={dayNoteGroupDetails(group)}><button type="button" onClick={() => openDayNoteGroup(group)} className={`mt-1 block w-full truncate rounded px-1.5 py-1 text-left text-xs ${group[0].opens_first_evaluation ? "bg-green-soft text-green" : "bg-amber-50 text-amber-700"}`}>{dayNoteGroupLabel(group, "Nota do dia")}</button></InfoTooltip></div>)}
                                 </div>;
                             })}
                         </div>
@@ -406,7 +441,7 @@ export default function WeekCalendar(props: Props) {
                                         {freeOnly ? (notesByDay.get(dayKey) ?? []).map(note => (
                                             <div key={note.id} className="[&>span]:max-w-full [&>span>span]:max-w-full">
                                                 <InfoTooltip portal text={dayNoteDetails(note)}>
-                                                    <button type="button" onClick={() => void props.onEditNote(note)} className="mx-auto mt-1 block max-w-full truncate rounded bg-amber-50 px-1.5 py-1 text-xs text-amber-700">
+                                                    <button type="button" onClick={() => void props.onEditNote(note)} className={`mx-auto mt-1 block max-w-full truncate rounded px-1.5 py-1 text-xs ${note.opens_first_evaluation ? "bg-green-soft text-green" : "bg-amber-50 text-amber-700"}`}>
                                                         {dayNoteBlockLabel(note)}
                                                     </button>
                                                 </InfoTooltip>
@@ -439,40 +474,33 @@ export default function WeekCalendar(props: Props) {
                                                     </div>
                                                 ))}
                                             </div>
-                                            {(notesByDay.get(dayKey) ?? []).map(
-                                                (note) => (
+                                            {groupDayNotes(notesByDay.get(dayKey) ?? []).map(group => {
+                                                const note = group[0];
+                                                return (
                                                     <div
                                                         key={note.id}
                                                         className="group/note relative max-w-full [&>span]:max-w-full [&>span>span]:max-w-full"
                                                     >
-                                                        <InfoTooltip portal text={dayNoteDetails(note)}>
+                                                        <InfoTooltip portal text={dayNoteGroupDetails(group)}>
                                                             <button
                                                                 type="button"
-                                                                onClick={() =>
-                                                                    void props.onEditNote(
-                                                                        note,
-                                                                    )
-                                                                }
-                                                                className="max-w-full cursor-pointer truncate rounded-lg px-2 py-1 pr-6 text-left text-[11px] font-semibold text-slate-900 shadow-sm"
-                                                                style={{ backgroundColor: AGENDA_NOTE_COLOR }}
+                                                                onClick={() => openDayNoteGroup(group)}
+                                                                className={`max-w-full cursor-pointer truncate rounded-lg px-2 py-1 text-left text-[11px] font-semibold text-slate-900 shadow-sm ${group.length === 1 ? "pr-6" : ""}`}
+                                                                style={{ backgroundColor: note.opens_first_evaluation ? "var(--color-green-soft)" : AGENDA_NOTE_COLOR }}
                                                             >
-                                                                {note.blocks_first_evaluation ? dayNoteBlockLabel(note) : note.text}
+                                                                {dayNoteGroupLabel(group, note.text)}
                                                             </button>
                                                         </InfoTooltip>
-                                                        <button
+                                                        {group.length === 1 && <button
                                                             type="button"
-                                                            onClick={() =>
-                                                                void props.onDeleteNote(
-                                                                    note,
-                                                                )
-                                                            }
+                                                            onClick={() => void props.onDeleteNote(note)}
                                                             className="absolute right-1 top-1/2 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-slate-900 opacity-0 hover:bg-black/15 group-hover/note:opacity-100"
                                                         >
                                                             <X size={11} />
-                                                        </button>
+                                                        </button>}
                                                     </div>
-                                                ),
-                                            )}
+                                                );
+                                            })}
 
                                             <button
                                                 type="button"
@@ -875,6 +903,40 @@ export default function WeekCalendar(props: Props) {
                             </div>
                         );
                     })}
+                </div>
+            </Modal>
+
+            <Modal
+                open={expandedNotes.length > 0}
+                onClose={() => setExpandedNoteIds([])}
+                width={540}
+                height="auto"
+                maxHeight="calc(100vh - 48px)"
+                panelClassName="p-6"
+                zIndexClassName="z-[120]"
+            >
+                <div className="pr-10">
+                    <h2 className="text-lg font-bold text-slate-950">{expandedNotes[0]?.opens_first_evaluation ? "Aberturas de 1ª avaliação" : "Bloqueios de 1ª avaliação"}</h2>
+                    <p className="mt-1 text-sm text-slate-500">{expandedNotes[0]?.opens_first_evaluation ? "Selecione uma abertura para editar." : "Selecione um bloqueio para editar."}</p>
+                </div>
+                <div className="mt-4 max-h-[65vh] space-y-2 overflow-y-auto">
+                    {expandedNotes.map(note => (
+                        <div key={note.id} className="flex items-start rounded-xl border border-slate-200 bg-white">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setExpandedNoteIds([]);
+                                    void props.onEditNote(note);
+                                }}
+                                className="min-w-0 flex-1 cursor-pointer rounded-xl p-3 text-left text-xs text-slate-600 hover:bg-slate-50"
+                            >
+                                {dayNoteDetails(note)}
+                            </button>
+                            <button type="button" aria-label={note.opens_first_evaluation ? "Excluir abertura" : "Excluir bloqueio"} onClick={() => void props.onDeleteNote(note)} className="m-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 hover:bg-red-soft hover:text-red">
+                                <Trash2 size={14} />
+                            </button>
+                        </div>
+                    ))}
                 </div>
             </Modal>
 

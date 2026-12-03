@@ -82,6 +82,12 @@ type Client = {
 type ClientsResponse = {
     clients: Client[];
     stages: FunnelStage[];
+    total: number;
+    withoutFunnel: number;
+    scheduled: number;
+    withoutInteraction: number;
+    page: number;
+    closingTags: string[];
 };
 
 type ClientTableRow = {
@@ -225,55 +231,19 @@ const CLIENT_COLUMNS: DataTableColumn<ClientTableRow>[] = [
 ];
 
 
-type OptionalClientFilter = "paid_treatment" | "tracked_whatsapp";
-
-function useOptionalClientFilter(
-    filter: OptionalClientFilter,
-    selected: boolean,
-    clients: Client[],
-    ready: boolean,
-) {
-    const [matchingIds, setMatchingIds] = useState<Set<string> | null>(null);
-    const [error, setError] = useState(false);
-
-    useEffect(() => {
-        if (!selected || !ready || matchingIds || error) return;
-        const controller = new AbortController();
-
-        async function loadMatchingIds() {
-            try {
-                const response = await fetch("/api/clientes", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ filter, clientIds: clients.map(client => client.id) }),
-                    cache: "no-store",
-                    signal: controller.signal,
-                });
-                if (!response.ok) throw new Error("Failed to load optional client filter");
-                const data = await response.json() as { clientIds: string[] };
-                if (!Array.isArray(data.clientIds)) throw new Error("Invalid optional filter response");
-                if (!controller.signal.aborted) setMatchingIds(new Set(data.clientIds));
-            } catch (caught) {
-                if (controller.signal.aborted) return;
-                console.error("[clientes] optional filter failed", caught);
-                setError(true);
-            }
-        }
-
-        void loadMatchingIds();
-        return () => controller.abort();
-    }, [filter, selected, ready, clients, matchingIds, error]);
-
-    return { matchingIds, error, retry: () => setError(false) };
-}
-
 export default function ClientesPage() {
     const [clients, setClients] = useState<Client[]>([]);
     const [stages, setStages] = useState<FunnelStage[]>([]);
     const [filters, setFilters] = useState<FiltersResponse | null>(null);
     const [loading, setLoading] = useState(true);
     const [loadingFilters, setLoadingFilters] = useState(true);
-    const [interactionReferenceTime, setInteractionReferenceTime] = useState(0);
+    const [pageStats, setPageStats] = useState({
+        total: 0, withoutFunnel: 0, scheduled: 0, withoutInteraction: 0, page: 1,
+    });
+    const [closingTagLabels, setClosingTagLabels] = useState<string[]>([]);
+    const [refreshing, setRefreshing] = useState(false);
+    const [loadError, setLoadError] = useState(false);
+    const [retryCount, setRetryCount] = useState(0);
 
     const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
 
@@ -290,7 +260,7 @@ export default function ClientesPage() {
     const [currentPage, setCurrentPage] = useState(1);
     const [urlFiltersReady, setUrlFiltersReady] = useState(false);
     const initialUnitUrlValuesRef = useRef<string[]>([]);
-    const initialClosingTagUrlValuesRef = useRef<string[]>([]);
+    const initialClosingTagUrlValuesRef = useRef<string[] | null>(null);
 
     const [stageValues, setStageValues] = useState<string[]>([]);
     const [unitValues, setUnitValues] = useState<string[]>([]);
@@ -302,15 +272,6 @@ export default function ClientesPage() {
     const [trackedWhatsappValues, setTrackedWhatsappValues] = useState<string[]>([]);
     const [search, setSearch] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
-
-    const paidTreatmentFilter = useOptionalClientFilter("paid_treatment", paidTreatmentValues.length > 0, clients, !loading);
-    const trackedWhatsappFilter = useOptionalClientFilter("tracked_whatsapp", trackedWhatsappValues.length > 0, clients, !loading);
-    const optionalFiltersPending =
-        (paidTreatmentValues.length > 0 && !paidTreatmentFilter.matchingIds && !paidTreatmentFilter.error) ||
-        (trackedWhatsappValues.length > 0 && !trackedWhatsappFilter.matchingIds && !trackedWhatsappFilter.error);
-    const optionalFiltersFailed =
-        (paidTreatmentValues.length > 0 && paidTreatmentFilter.error) ||
-        (trackedWhatsappValues.length > 0 && trackedWhatsappFilter.error);
 
     function resetPageAndSet<T>(setter: (value: T) => void) {
         return (value: T) => {
@@ -340,6 +301,7 @@ export default function ClientesPage() {
             params,
             ["closing_tag", "closing_tags"],
         );
+        setClosingTagValues(initialClosingTagUrlValuesRef.current.map(normalizeUrlFilterName).filter(Boolean));
         setSourceValues(
             readUrlFilterValues(params, ["origin", "origins"]),
         );
@@ -357,11 +319,14 @@ export default function ClientesPage() {
 
     useEffect(() => {
         const debounceId = window.setTimeout(() => {
-            setDebouncedSearch(search);
+            if (search !== debouncedSearch) {
+                setCurrentPage(1);
+                setDebouncedSearch(search);
+            }
         }, SEARCH_DEBOUNCE_MS);
 
         return () => window.clearTimeout(debounceId);
-    }, [search]);
+    }, [search, debouncedSearch]);
 
     const normalizedUnitUrlValues = useMemo(
         () =>
@@ -460,73 +425,93 @@ export default function ClientesPage() {
         return () => controller.abort();
     }, []);
 
+    const interactionDateRange = useMemo(() => {
+        return getInteractionDateRange(period, selectedRange);
+    }, [period, selectedRange]);
+
+    const listQuery = useMemo(() => {
+        const params = new URLSearchParams({ page: String(currentPage) });
+        if (interactionDateRange) {
+            params.set("start", interactionDateRange.start);
+            params.set("end", interactionDateRange.end);
+        }
+        const term = debouncedSearch.trim();
+        if (term) params.set("search", term);
+        const selections = {
+            unit: unitValues,
+            stage: stageValues,
+            closing_tag: closingTagValues,
+            origin: sourceValues,
+            tunnel: tunnelValues,
+            booking_channel: bookingChannelValues,
+            paid_treatment: paidTreatmentValues,
+            tracked_whatsapp: trackedWhatsappValues,
+        };
+        for (const [key, values] of Object.entries(selections)) {
+            for (const value of values) params.append(key, value);
+        }
+        return params.toString();
+    }, [currentPage, interactionDateRange, debouncedSearch, unitValues, stageValues,
+        closingTagValues, sourceValues, tunnelValues, bookingChannelValues, paidTreatmentValues, trackedWhatsappValues]);
+
     useEffect(() => {
+        if (!dateFilterReady || !urlFiltersReady) return;
         const controller = new AbortController();
 
         async function loadClients() {
+            setRefreshing(true);
+            setLoadError(false);
             try {
-                const response = await fetch("/api/clientes", {
+                const response = await fetch("/api/clientes?" + listQuery, {
                     cache: "no-store",
                     signal: controller.signal,
                 });
-                const text = await response.text();
-                const data = text
-                    ? (JSON.parse(text) as ClientsResponse)
-                    : null;
-
-                if (!response.ok) {
-                    throw new Error(
-                        "Não foi possível carregar os clientes.",
-                    );
+                if (!response.ok) throw new Error("Não foi possível carregar os clientes.");
+                const data = await response.json() as ClientsResponse;
+                if (controller.signal.aborted) return;
+                if (!Array.isArray(data.clients) || !Array.isArray(data.stages) ||
+                    !Array.isArray(data.closingTags) || typeof data.total !== "number") {
+                    throw new Error("Resposta inválida de clientes.");
                 }
-
-                const loadedClients = data?.clients ?? [];
-                const loadedClosingTags = [...new Set(
-                    loadedClients
-                        .map((client) => client.last_closing_tag?.trim())
-                        .filter((value): value is string => Boolean(value)),
-                )].map((label) => ({
-                    label,
-                    value: normalizeUrlFilterName(label),
-                }));
-
-                setClients(loadedClients);
-                setStages(data?.stages ?? []);
-                setClosingTagValues(
-                    resolveUrlOptionValues(
-                        initialClosingTagUrlValuesRef.current,
-                        loadedClosingTags,
-                    ),
-                );
-                setInteractionReferenceTime(Date.now());
+                setClients(data.clients);
+                setStages(data.stages);
+                setClosingTagLabels(data.closingTags);
+                setPageStats({
+                    total: data.total, withoutFunnel: data.withoutFunnel,
+                    scheduled: data.scheduled, withoutInteraction: data.withoutInteraction,
+                    page: data.page,
+                });
+                if (initialClosingTagUrlValuesRef.current !== null) {
+                    const options = data.closingTags.map(label => ({ label, value: normalizeUrlFilterName(label) }));
+                    const resolved = resolveUrlOptionValues(initialClosingTagUrlValuesRef.current, options);
+                    initialClosingTagUrlValuesRef.current = null;
+                    setClosingTagValues(current => current.join("\u0000") === resolved.join("\u0000") ? current : resolved);
+                }
             } catch (error) {
                 if (controller.signal.aborted) return;
                 console.error("[clientes] unexpected load error", error);
-                setClients([]);
-                setStages([]);
-                setInteractionReferenceTime(Date.now());
+                setLoadError(true);
             } finally {
-                if (!controller.signal.aborted) setLoading(false);
+                if (!controller.signal.aborted) {
+                    setLoading(false);
+                    setRefreshing(false);
+                }
             }
         }
 
         void loadClients();
         return () => controller.abort();
-    }, []);
+    }, [dateFilterReady, urlFiltersReady, listQuery, retryCount]);
 
     const stageById = useMemo(() => {
         return new Map(stages.map((stage) => [stage.id, stage]));
     }, [stages]);
 
-    const interactionDateRange = useMemo(() => {
-        return getInteractionDateRange(period, selectedRange);
-    }, [period, selectedRange]);
-
     const closingTagOptions = useMemo(() => {
         const labelByNormalizedName = new Map<string, string>();
 
-        for (const client of clients) {
-            const label = client.last_closing_tag?.trim();
+        for (const tag of closingTagLabels) {
+            const label = tag.trim();
             if (!label) continue;
 
             const normalizedName = normalizeUrlFilterName(label);
@@ -540,7 +525,7 @@ export default function ClientesPage() {
                 firstLabel.localeCompare(secondLabel, "pt-BR"),
             )
             .map(([value, label]) => ({ label, value }));
-    }, [clients]);
+    }, [closingTagLabels]);
 
     const stageFilterSections = useMemo(() => {
         const groups = new Map<
@@ -601,143 +586,25 @@ export default function ClientesPage() {
             });
     }, [stages, stageValues]);
 
-    const filteredClients = useMemo(() => {
-        const term = debouncedSearch.trim().toLowerCase();
-
-        return clients.filter((client) => {
-            if (bookingChannelValues.length > 0 && !client.booking_channels?.some(channel => bookingChannelValues.includes(channel))) return false;
-            if (paidTreatmentValues.length > 0 && (!paidTreatmentFilter.matchingIds || !paidTreatmentValues.includes(paidTreatmentFilter.matchingIds.has(client.id) ? "yes" : "no"))) return false;
-            if (trackedWhatsappValues.length > 0 && (!trackedWhatsappFilter.matchingIds || !trackedWhatsappValues.includes(trackedWhatsappFilter.matchingIds.has(client.id) ? "yes" : "no"))) return false;
-            if (
-                stageValues.length > 0 &&
-                (!client.funnel_stage_id ||
-                    !stageValues.includes(client.funnel_stage_id))
-            ) {
-                return false;
-            }
-
-            if (
-                unitValues.length > 0 &&
-                (!client.unit_id || !unitValues.includes(client.unit_id))
-            ) {
-                return false;
-            }
-
-            if (
-                closingTagValues.length > 0 &&
-                !closingTagValues.includes(
-                    normalizeUrlFilterName(client.last_closing_tag || ""),
-                )
-            ) {
-                return false;
-            }
-
-            if (
-                sourceValues.length > 0 &&
-                !sourceValues.includes(client.utm_source ?? "direct")
-            ) {
-                return false;
-            }
-
-            if (
-                tunnelValues.length > 0 &&
-                !tunnelValues.includes(client.last_tunnel ?? "__NULL__")
-            ) {
-                return false;
-            }
-            if (interactionDateRange) {
-                const interactionDate = toDateString(client.last_interaction_at);
-
-                if (
-                    interactionDate < interactionDateRange.start ||
-                    interactionDate > interactionDateRange.end
-                ) {
-                    return false;
-                }
-            }
-
-            if (!term) return true;
-
-            return (
-                client.name?.toLowerCase().includes(term) ||
-                client.phone?.toLowerCase().includes(term) ||
-                client.email?.toLowerCase().includes(term)
-            );
-        });
-    }, [
-        bookingChannelValues,
-        clients,
-        closingTagValues,
-        paidTreatmentValues,
-        trackedWhatsappValues,
-        paidTreatmentFilter.matchingIds,
-        trackedWhatsappFilter.matchingIds,
-        interactionDateRange,
-        debouncedSearch,
-        sourceValues,
-        stageValues,
-        tunnelValues,
-        unitValues,
-    ]);
-
-    const totalClients = filteredClients.length;
-
-    const totalPages = Math.max(
-        1,
-        Math.ceil(filteredClients.length / CLIENTS_PER_PAGE),
-    );
-    const visiblePage = Math.min(currentPage, totalPages);
-
-    const paginatedClients = useMemo(() => {
-        const start = (visiblePage - 1) * CLIENTS_PER_PAGE;
-        const end = start + CLIENTS_PER_PAGE;
-        return filteredClients.slice(start, end);
-    }, [filteredClients, visiblePage]);
-
+    const { total: totalClients, withoutFunnel, scheduled, withoutInteraction } = pageStats;
+    const totalPages = Math.max(1, Math.ceil(totalClients / CLIENTS_PER_PAGE));
+    const visiblePage = pageStats.page;
     const paginatedClientRows = useMemo(() => {
-        return paginatedClients.map((client) => ({
+        return clients.map((client) => ({
             client,
             stage: client.funnel_stage_id
                 ? stageById.get(client.funnel_stage_id) ?? null
                 : null,
         }));
-    }, [paginatedClients, stageById]);
-
-    const pageStart =
-        filteredClients.length === 0 ? 0 : (visiblePage - 1) * CLIENTS_PER_PAGE + 1;
-
-    const pageEnd = Math.min(
-        visiblePage * CLIENTS_PER_PAGE,
-        filteredClients.length,
-    );
-
-    const withoutFunnel = filteredClients.filter((client) => {
-        if (!client.funnel_stage_id) return true;
-
-        return !stageById.has(client.funnel_stage_id);
-    }).length;
-
-    const scheduled = filteredClients.filter((client) => {
-        const stage = client.funnel_stage_id
-            ? stageById.get(client.funnel_stage_id)
-            : null;
-
-        return normalize(stage?.name ?? "").includes("agend");
-    }).length;
-
-    const withoutInteraction = filteredClients.filter((client) => {
-        const diff =
-            interactionReferenceTime -
-            new Date(client.last_interaction_at).getTime();
-        return diff > 24 * 60 * 60 * 1000;
-    }).length;
+    }, [clients, stageById]);
+    const pageStart = totalClients === 0 ? 0 : (visiblePage - 1) * CLIENTS_PER_PAGE + 1;
+    const pageEnd = Math.min(visiblePage * CLIENTS_PER_PAGE, totalClients);
 
     if (
         loading ||
         loadingFilters ||
         !dateFilterReady ||
-        !urlFiltersReady ||
-        optionalFiltersPending
+        !urlFiltersReady
     ) {
         return (
             <main className="flex h-full w-full md:h-screen md:w-screen overflow-y-scroll bg-white text-slate-900">
@@ -857,13 +724,10 @@ export default function ClientesPage() {
                     />
                 </DashboardFilterBar>
 
-                {optionalFiltersFailed && (
+                {loadError && (
                     <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                        Não foi possível carregar os dados dos filtros selecionados.{" "}
-                        <button type="button" className="font-semibold underline" onClick={() => {
-                            paidTreatmentFilter.retry();
-                            trackedWhatsappFilter.retry();
-                        }}>Tentar novamente</button>
+                        Não foi possível carregar os clientes.{" "}
+                        <button type="button" className="font-semibold underline" onClick={() => setRetryCount(count => count + 1)}>Tentar novamente</button>
                     </div>
                 )}
 
@@ -916,20 +780,21 @@ export default function ClientesPage() {
                         title="Clientes"
                         count={totalClients}
                         searchValue={search}
-                        onSearchChange={resetPageAndSet(setSearch)}
+                        onSearchChange={setSearch}
                         searchPlaceholder="Buscar por cliente ou telefone..."
                     />
 
                     <DataTable
                         columns={CLIENT_COLUMNS}
-                        rows={paginatedClientRows}
+                        rows={refreshing ? [] : paginatedClientRows}
+                        emptyMessage={refreshing ? "Carregando clientes..." : loadError ? "Não foi possível carregar os clientes." : "Nenhum item encontrado."}
                         getRowKey={({client}) => client.id}
                         onRowClick={({client}) => openClientProfile(client.id)}
                     />
-                    {filteredClients.length > CLIENTS_PER_PAGE ? (
+                    {totalClients > CLIENTS_PER_PAGE ? (
                         <div className="mt-5 flex flex-col gap-4 pb-16 sm:flex-row sm:items-center sm:justify-between">
                             <p className="text-sm font-medium text-muted">
-                                Mostrando {pageStart}–{pageEnd} de {filteredClients.length}{" "}
+                                Mostrando {pageStart}–{pageEnd} de {totalClients}{" "}
                                 clientes
                             </p>
 
@@ -978,13 +843,6 @@ function timeAgo(date: string) {
     return `${days} dia${days > 1 ? "s" : ""}`;
 }
 
-function normalize(value: string) {
-    return value
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/\p{Diacritic}/gu, "");
-}
-
 function getInteractionDateRange(
     period: CalendarPresetValue | null,
     selectedRange: DateRange,
@@ -1006,6 +864,3 @@ function getInteractionDateRange(
     return preset ? getDateRangeFromPreset(preset) : null;
 }
 
-function toDateString(date: string) {
-    return new Date(date).toISOString().slice(0, 10);
-}
