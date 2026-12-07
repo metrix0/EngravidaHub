@@ -438,11 +438,11 @@ export default function WeekCalendar(props: Props) {
                                                 month: "2-digit",
                                             }).format(day)}
                                         </div>
-                                        {freeOnly ? (notesByDay.get(dayKey) ?? []).map(note => (
-                                            <div key={note.id} className="[&>span]:max-w-full [&>span>span]:max-w-full">
-                                                <InfoTooltip portal text={dayNoteDetails(note)}>
-                                                    <button type="button" onClick={() => void props.onEditNote(note)} className={`mx-auto mt-1 block max-w-full truncate rounded px-1.5 py-1 text-xs ${note.opens_first_evaluation ? "bg-green-soft text-green" : "bg-amber-50 text-amber-700"}`}>
-                                                        {dayNoteBlockLabel(note)}
+                                        {freeOnly ? groupDayNotes(notesByDay.get(dayKey) ?? []).map(group => (
+                                            <div key={group[0].id} className="[&>span]:max-w-full [&>span>span]:max-w-full">
+                                                <InfoTooltip portal text={dayNoteGroupDetails(group)}>
+                                                    <button type="button" onClick={() => openDayNoteGroup(group)} className={`mx-auto mt-1 block max-w-full truncate rounded px-1.5 py-1 text-xs ${group[0].opens_first_evaluation ? "bg-green-soft text-green" : "bg-amber-50 text-amber-700"}`}>
+                                                        {dayNoteGroupLabel(group, dayNoteBlockLabel(group[0]))}
                                                     </button>
                                                 </InfoTooltip>
                                             </div>
