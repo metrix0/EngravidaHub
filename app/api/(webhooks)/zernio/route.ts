@@ -5,6 +5,7 @@ import { after, NextResponse } from "next/server";
 
 import {
     parseZernioMessageWebhook,
+    parseZernioReferralWebhook,
     type ParsedZernioAttachment,
     type ParsedZernioMessage,
 } from "@/lib/importers/zernio/parseZernioWebhook";
@@ -15,7 +16,6 @@ import {
     syncZernioInboxEditSubscription,
     ZernioApiError,
 } from "@/lib/zernio/client";
-import { persistConversationAdAttribution } from "@/lib/zernio/conversationAdAttribution";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,6 +52,25 @@ export async function POST(request: Request) {
     const startedAt = Date.now();
     const rawBody = await request.text();
 
+    if (!isZernioConfigured()) {
+        return NextResponse.json({ ok: false, error: "Zernio webhook not configured" }, { status: 503 });
+    }
+    const signature = request.headers.get("x-zernio-signature") ??
+        request.headers.get("x-late-signature");
+    const expected = createHmac("sha256", getZernioWebhookSigningKey())
+        .update(rawBody)
+        .digest();
+    if (
+        !signature ||
+        !/^[a-f0-9]{64}$/i.test(signature) ||
+        !timingSafeEqual(expected, Buffer.from(signature, "hex"))
+    ) {
+        return NextResponse.json(
+            { ok: false, error: "Invalid Zernio webhook signature" },
+            { status: 401 },
+        );
+    }
+
     let payload: unknown;
 
     try {
@@ -74,6 +93,21 @@ export async function POST(request: Request) {
         });
     }
 
+    if (event === "referral.received") {
+        const referral = parseZernioReferralWebhook(payload,
+            request.headers.get("x-zernio-event-id") ?? request.headers.get("x-late-event-id"));
+        if (!referral) {
+            return NextResponse.json({ ok: true, skipped: true, reason: "unsupported_or_incomplete_referral" });
+        }
+        const { error } = await supabase.from("zernio_referral_events")
+            .upsert(referral, { onConflict: "event_id", ignoreDuplicates: true });
+        if (error) {
+            console.error("[zernio-webhook] Referral persistence failed", { code: error.code, requestId });
+            return NextResponse.json({ ok: false, error: "Referral persistence failed" }, { status: 503 });
+        }
+        return NextResponse.json({ ok: true, received: true, request_id: requestId });
+    }
+
     const parsedMessage = parseZernioMessageWebhook(payload);
 
     if (!parsedMessage) {
@@ -88,24 +122,6 @@ export async function POST(request: Request) {
     }
 
     try {
-        if (parsedMessage.edit) {
-            const signature = request.headers.get("x-zernio-signature") ??
-                request.headers.get("x-late-signature");
-            const expected = createHmac("sha256", getZernioWebhookSigningKey())
-                .update(rawBody)
-                .digest();
-            if (
-                !signature ||
-                !/^[a-f0-9]{64}$/i.test(signature) ||
-                !timingSafeEqual(expected, Buffer.from(signature, "hex"))
-            ) {
-                return NextResponse.json(
-                    { ok: false, error: "Invalid Zernio webhook signature" },
-                    { status: 401 },
-                );
-            }
-        }
-
         const { data, error } = await supabase.rpc("persist_zernio_message", {
             p_message: parsedMessage,
         });
@@ -122,7 +138,7 @@ export async function POST(request: Request) {
                 try {
                     await syncZernioInboxEditSubscription(request.url);
                 } catch (error) {
-                    console.warn("[zernio-webhook] Edit subscription sync failed", {
+                    console.warn("[zernio-webhook] Inbox subscription sync failed", {
                         status: error instanceof ZernioApiError ? error.status : null,
                     });
                 }
@@ -153,18 +169,6 @@ export async function POST(request: Request) {
                     messageId,
                     message: parsedMessage,
                     threadId: thread.id,
-                    requestId,
-                }),
-            );
-        }
-
-        if (parsedMessage.referral?.ad_id) {
-            after(() =>
-                persistConversationAdAttribution({
-                    message: parsedMessage,
-                    messageId,
-                    threadId: thread.id,
-                    instagramUserId: instagramUser.id,
                     requestId,
                 }),
             );

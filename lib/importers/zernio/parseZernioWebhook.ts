@@ -13,7 +13,7 @@ export type ParsedZernioAttachment = {
 };
 
 export type ParsedZernioReferral = {
-    ad_id: string;
+    ad_id: string | null;
     ref: string | null;
     source: string | null;
     type: string | null;
@@ -194,19 +194,19 @@ function parseReferral(
     const metadata = asRecord(message?.metadata) ?? asRecord(root?.metadata);
     const referral = asRecord(metadata?.referral) ??
         asRecord(message?.referral) ?? asRecord(root?.referral);
-    const adId = stringValue(referral?.ad_id) ?? stringValue(referral?.adId);
-    if (!adId) return null;
-
-    const adsContext = asRecord(referral?.adscontextdata);
+    if (!referral) return null;
+    const adId = stringValue(referral.ad_id) ?? stringValue(referral.adId);
+    const adsContext = asRecord(referral.adscontextdata) ?? asRecord(referral.ads_context_data) ??
+        asRecord(metadata?.adscontextdata) ?? asRecord(metadata?.ads_context_data);
     return {
         ad_id: adId,
         ref: stringValue(referral?.ref),
         source: stringValue(referral?.source),
         type: stringValue(referral?.type),
-        ad_title: stringValue(adsContext?.adtitle),
-        photo_url: stringValue(adsContext?.photo_url),
-        video_url: stringValue(adsContext?.videourl),
-        post_id: stringValue(adsContext?.post_id),
+        ad_title: stringValue(adsContext?.adtitle) ?? stringValue(adsContext?.ad_title) ?? stringValue(referral.ad_title),
+        photo_url: stringValue(adsContext?.photo_url) ?? stringValue(referral.photo_url),
+        video_url: stringValue(adsContext?.videourl) ?? stringValue(adsContext?.video_url) ?? stringValue(referral.video_url),
+        post_id: stringValue(adsContext?.post_id) ?? stringValue(referral.post_id),
         campaign_id: stringValue(referral?.campaign_id) ?? stringValue(referral?.campaignId),
         campaign_name: stringValue(referral?.campaign_name) ?? stringValue(referral?.campaignName),
         ad_set_id: stringValue(referral?.adset_id) ?? stringValue(referral?.ad_set_id),
@@ -217,11 +217,11 @@ function parseReferral(
 
 // Retain advertising context without persisting unfiltered provider/patient metadata.
 const SOCIAL_META_KEYS = new Set([
-    "referral", "adscontextdata", "ad_id", "adId", "adtitle", "ad_name",
+    "referral", "adscontextdata", "ads_context_data", "ad_id", "adId", "adtitle", "ad_title", "ad_name",
     "campaign_id", "campaignId", "campaign_name", "campaignName",
     "adset_id", "adset_name", "ad_set_id", "ad_set_name",
     "source", "ref", "type", "post_id", "photo_url", "videourl",
-    "source_url", "fbclid", "fbc", "fbp", "ctwa_clid", "click_id",
+    "source_url", "referer_uri", "video_url", "fbclid", "fbc", "fbp", "ctwa_clid", "click_id",
     "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term",
 ]);
 
@@ -235,6 +235,13 @@ function parseSocialMetadata(
     if (directReferral && !result.referral) {
         const referral = pickSocialMetadata(directReferral, 1);
         if (Object.keys(referral).length) result.referral = referral;
+    }
+    const normalized = parseReferral(message, root);
+    if (normalized) {
+        result.referral = {
+            ...asRecord(result.referral),
+            ...Object.fromEntries(Object.entries(normalized).filter(([, value]) => value !== null)),
+        };
     }
     return Object.keys(result).length ? result : null;
 }
@@ -251,12 +258,41 @@ function pickSocialMetadata(
             picked[key] = value.trim().slice(0, 2048);
         } else if (typeof value === "number" && Number.isFinite(value)) {
             picked[key] = value;
-        } else if ((key === "referral" || key === "adscontextdata") && depth < 2) {
+        } else if ((key === "referral" || key === "adscontextdata" || key === "ads_context_data") && depth < 2) {
             const nested = pickSocialMetadata(asRecord(value), depth + 1);
             if (Object.keys(nested).length) picked[key] = nested;
         }
     }
     return picked;
+}
+
+// A referral click may arrive without a message or a local thread.
+export function parseZernioReferralWebhook(payload: unknown, headerEventId?: string | null) {
+    const root = asRecord(payload);
+    if (root?.event !== "referral.received" || root.test === true) return null;
+    const account = asRecord(root.account);
+    const conversation = asRecord(root.conversation);
+    const sender = asRecord(root.sender);
+    const platform = normalizePlatform(stringValue(conversation?.platform) ??
+        stringValue(account?.platform) ?? stringValue(root.platform));
+    const eventId = stringValue(root.id) ?? stringValue(headerEventId);
+    const accountId = stringValue(account?.id) ?? stringValue(account?._id) ??
+        stringValue(account?.accountId) ?? stringValue(conversation?.accountId);
+    const participantId = stringValue(conversation?.participantId) ?? stringValue(sender?.id);
+    const conversationId = stringValue(conversation?.platformConversationId) ??
+        stringValue(conversation?.id) ?? stringValue(conversation?._id);
+    const metadata = parseSocialMetadata(null, root);
+    const referral = asRecord(metadata?.referral);
+    if (!platform || !eventId || !accountId || !participantId || !referral || !Object.keys(referral).length) return null;
+    return {
+        event_id: eventId,
+        channel: platform === "facebook" ? "Facebook" : "Instagram",
+        zernio_account_id: accountId,
+        zernio_conversation_id: conversationId,
+        participant_id: participantId,
+        occurred_at: normalizeDate(root.timestamp),
+        referral: { ...metadata, ...referral },
+    };
 }
 
 function firstAttachment(value: unknown): ParsedZernioAttachment | null {

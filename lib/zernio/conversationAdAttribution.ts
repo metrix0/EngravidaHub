@@ -1,9 +1,7 @@
 // lib/zernio/conversationAdAttribution.ts
-import { randomUUID } from "crypto";
 import { reconcileConversationTunnel } from "@/lib/analysis/reconcileConversationTunnel";
 
 import { matchMediaBudgetCity } from "@/lib/ads/mediaBudgetByCity";
-import type { ParsedZernioMessage } from "@/lib/importers/zernio/parseZernioWebhook";
 import { supabase } from "@/lib/supabase/client";
 import {
     createZernioAdSyncRequest,
@@ -28,14 +26,6 @@ const ALLOWED_AD_THUMBNAIL_TYPES = new Set([
     "image/gif",
     "image/avif",
 ]);
-
-type PersistConversationAdAttributionInput = {
-    message: ParsedZernioMessage;
-    messageId: string;
-    threadId: string;
-    instagramUserId: string;
-    requestId: string;
-};
 
 type ConversationAdDetails = {
     zernioAdId: string | null;
@@ -87,149 +77,92 @@ type UnresolvedAttributionRow = {
     message_id: string | null;
 };
 
-export async function persistConversationAdAttribution({
-    message,
-    messageId,
-    threadId,
-    instagramUserId,
-    requestId,
-}: PersistConversationAdAttributionInput) {
-    const referral = message.referral;
-    if (!referral?.ad_id || message.sender_type !== "client") return;
-
-    const attributionId = randomUUID();
-    const now = new Date().toISOString();
-    const baseRow = {
-        id: attributionId,
-        instagram_user_id: instagramUserId,
-        thread_id: threadId,
-        message_id: messageId,
-        channel: message.channel,
-        zernio_conversation_id: message.external_thread_id,
-        zernio_account_id: message.external_account_id,
-        meta_ad_id: referral.ad_id,
-        referral_ref: referral.ref,
-        referral_source: referral.source,
-        referral_type: referral.type,
-        referral_ad_title: referral.ad_title,
-        referral_photo_url: referral.photo_url,
-        referral_video_url: referral.video_url,
-        referral_post_id: referral.post_id,
-        campaign_id: referral.campaign_id,
-        campaign_name: referral.campaign_name,
-        ad_set_id: referral.ad_set_id,
-        ad_set_name: referral.ad_set_name,
-        ad_name: referral.ad_name ?? referral.ad_title,
-        referral_received_at: message.sent_at,
-        enrichment_status: referral.campaign_id && referral.campaign_name ? "resolved" : "pending",
-        enriched_at: referral.campaign_id && referral.campaign_name ? now : null,
-        created_at: now,
-        updated_at: now,
-    };
-
-    const { data: attribution, error: insertError } = await supabase
-        .from("conversation_ad_attributions")
-        .upsert(baseRow, {
-            onConflict: "message_id",
-            ignoreDuplicates: true,
-        })
-        .select("id")
-        .maybeSingle();
-
-    if (insertError) {
-        console.error(
-            `[zernio-webhook:${requestId}] Ad attribution persistence failed`,
-            insertError,
-        );
-        return;
-    }
-
-    const rowId = attribution?.id ?? (await findAttributionId(messageId));
-    if (!rowId) return;
-
-    await updateInstagramUserLatestAttribution({
-        instagramUserId,
-        receivedAt: message.sent_at,
-        values: {
-            last_meta_ad_id: referral.ad_id,
-            last_ad_campaign_id: referral.campaign_id,
-            last_ad_campaign_name: referral.campaign_name,
-            last_ad_set_id: referral.ad_set_id,
-            last_ad_set_name: referral.ad_set_name,
-            last_ad_name: referral.ad_name ?? referral.ad_title,
-        },
-        requestId,
-    });
-
-    // Only skip enrichment when the webhook also supplies the ad and its media.
-    if (referral.campaign_id && referral.campaign_name &&
-        (referral.ad_name || referral.ad_title) && (referral.photo_url || referral.video_url)) {
-        await reconcileReferralTunnels([messageId]);
-        return;
-    }
-
-    let enrichedMessageIds: Array<string | null> = [];
+// The message transaction saves the referral and enqueues its ad before acknowledging delivery.
+export async function processQueuedConversationAdAttributions() {
+    let reconciled = 0;
+    let reconcileError: string | null = null;
     try {
-        const ad = await resolveConversationAd(referral.ad_id);
-        const enrichedAt = new Date().toISOString();
-        const { data: enriched, error: updateError } = await supabase
-            .from("conversation_ad_attributions")
-            .update(attributionUpdateValues(ad, enrichedAt))
-            .eq("meta_ad_id", referral.ad_id).select("message_id");
-
-        if (updateError) throw updateError;
-        enrichedMessageIds = (enriched ?? []).map(row => row.message_id);
-
-        await updateInstagramUserLatestAttribution({
-            instagramUserId,
-            receivedAt: message.sent_at,
-            values: {
-                last_meta_ad_id: referral.ad_id,
-                last_ad_campaign_id: ad.campaignId,
-                last_ad_campaign_name: ad.campaignName,
-                last_ad_set_id: ad.adSetId,
-                last_ad_set_name: ad.adSetName,
-                last_ad_name: ad.name ?? referral.ad_title,
-            },
-            unitName: resolveAdCity(ad),
-            requestId,
-        });
+        reconciled = await reconcileQueuedAttributions();
     } catch (error) {
-        const zernioError =
-            error instanceof ConversationAdResolutionError
-                ? error.zernioError
-                : error;
-        const status =
-            zernioError instanceof ZernioApiError && zernioError.status === 403
-                ? "unavailable"
-                : "failed";
-        const errorMessage = toErrorMessage(error).slice(0, 1_000);
-
-        const { error: updateError } = await supabase
-            .from("conversation_ad_attributions")
-            .update({
-                enrichment_status: status,
-                enrichment_error: errorMessage,
-                updated_at: new Date().toISOString(),
-            })
-            .eq("id", rowId);
-
-        if (updateError) {
-            console.error(
-                `[zernio-webhook:${requestId}] Ad attribution status update failed`,
-                updateError,
-            );
-        }
-
-        console.warn(
-            `[zernio-webhook:${requestId}] Ad enrichment ${status}`,
-            {
-                meta_ad_id: referral.ad_id,
-                error: errorMessage,
-            },
-        );
+        reconcileError = toErrorMessage(error).slice(0, 1000);
+        console.error("[zernio-attribution] Reconciliation failed", reconcileError);
     }
-    await reconcileReferralTunnels([messageId, ...enrichedMessageIds]);
+
+    const { data, error } = await supabase.rpc("claim_zernio_ad_enrichment_job");
+    if (error) throw error;
+    const job = (data as Array<{ meta_ad_id: string; attempts: number }> | null)?.[0];
+    if (!job) return { processed_ads: 0, reconciled, reconcile_error: reconcileError };
+
+    let details: (ConversationAdDetails & { unitName: string | null }) | null = null;
+    let failure: string | null = null;
+    let unavailable = false;
+    let retryAt: string | null = null;
+    try {
+        const ad = await resolveConversationAd(job.meta_ad_id, {
+            request: createZernioAdSyncRequest(),
+            bulkAds: new Map(),
+        });
+        details = { ...ad, unitName: resolveAdCity(ad) };
+    } catch (error) {
+        failure = toErrorMessage(error).slice(0, 1000);
+        unavailable = isPermanentAdLookupFailure(error);
+        if (!unavailable && job.attempts < 5) {
+            const minutes = Math.min(60, 5 * 2 ** (job.attempts - 1));
+            retryAt = new Date(Date.now() + minutes * 60_000).toISOString();
+        }
+    }
+
+    const { data: updated, error: finishError } = await supabase.rpc("finish_zernio_ad_enrichment_job", {
+        p_ad_id: job.meta_ad_id,
+        p_attempt: job.attempts,
+        p_details: details,
+        p_error: failure,
+        p_retry_at: retryAt,
+        p_unavailable: unavailable,
+    });
+    if (finishError) throw finishError;
+    return { processed_ads: 1, resolved: Boolean(details), updated_attributions: updated,
+        retry_scheduled: Boolean(retryAt), unavailable, error: failure, reconciled, reconcile_error: reconcileError };
+}
+
+function isPermanentAdLookupFailure(error: unknown) {
+    if (!(error instanceof ConversationAdResolutionError)) return false;
+    const zernio = error.zernioError;
+    const permanentZernio = zernio instanceof ZernioApiError &&
+        [401, 402, 403, 404, 409].includes(zernio.status ?? 0);
+    const metaErrors = error.metaError instanceof AggregateError ? error.metaError.errors : [error.metaError];
+    return permanentZernio && metaErrors.length > 0 && metaErrors.every(item =>
+        item instanceof MetaGraphAdError &&
+            ([10, 190, 200].includes(item.code ?? 0) || (item.code === 100 && item.subcode === 33) ||
+                [401, 403].includes(item.status)) ||
+        item instanceof Error && item.message === "Meta Ads access token is not configured");
+}
+
+async function reconcileQueuedAttributions() {
+    const { data, error } = await supabase.from("conversation_ad_attributions")
+        .select("id,instagram_user_id,meta_ad_id,referral_received_at,message_id,campaign_name,ad_set_name,reconcile_requested_at")
+        .not("reconcile_requested_at", "is", null)
+        .order("reconcile_requested_at").order("id").limit(25);
+    if (error) throw error;
+    const rows = (data ?? []) as Array<UnresolvedAttributionRow & {
+        id: string; campaign_name: string | null; ad_set_name: string | null; reconcile_requested_at: string;
+    }>;
+    if (!rows.length) return 0;
+
+    // Keep the existing city projection and reconcile only a bounded number of messages.
+    const ads = new Map<string, ConversationAdDetails>();
+    for (const row of rows) ads.set(row.meta_ad_id, {
+        zernioAdId: null, platform: null, campaignId: null, campaignName: row.campaign_name,
+        adSetId: null, adSetName: row.ad_set_name, name: null, imageUrl: null, videoUrl: null,
+    });
+    await backfillInstagramLocations([...rows].sort((a, b) =>
+        b.referral_received_at.localeCompare(a.referral_received_at)), ads);
+    await reconcileReferralTunnels(rows.map(row => row.message_id), 2);
+    const { error: clearError } = await supabase.rpc("clear_zernio_attribution_reconcile", {
+        p_items: rows.map(row => ({ id: row.id, requested_at: row.reconcile_requested_at })),
+    });
+    if (clearError) throw clearError;
+    return rows.length;
 }
 
 // Explicit IDs also refresh already-resolved metadata, for controlled repairs.
@@ -546,12 +479,12 @@ async function getMetaGraphAd(metaAdId: string): Promise<ConversationAdDetails> 
         throw new Error("Meta Ads access token is not configured");
     }
 
-    let firstError: unknown = null;
+    const errors: unknown[] = [];
     for (const accessToken of accessTokens) {
         try {
             return await requestMetaGraphAd(metaAdId, accessToken);
         } catch (error) {
-            firstError ??= error;
+            errors.push(error);
         }
     }
 
@@ -559,11 +492,11 @@ async function getMetaGraphAd(metaAdId: string): Promise<ConversationAdDetails> 
         try {
             return await requestMetaGraphAd(metaAdId, accessToken, false);
         } catch (error) {
-            firstError ??= error;
+            errors.push(error);
         }
     }
 
-    throw firstError ?? new Error("Meta ad lookup failed");
+    throw new AggregateError(errors, [...new Set(errors.map(toErrorMessage))].join("; ") || "Meta ad lookup failed");
 }
 
 async function requestMetaGraphAd(
@@ -594,9 +527,10 @@ async function requestMetaGraphAd(
     const payload = (await response.json().catch(() => ({}))) as MetaGraphAdResponse;
 
     if (!response.ok || payload.error) {
-        throw new Error(
+        throw new MetaGraphAdError(
             (payload.error?.message ?? `Meta Graph API returned HTTP ${response.status}`) +
             (payload.error?.code ? ` (code ${payload.error.code}${payload.error.error_subcode ? `/${payload.error.error_subcode}` : ""})` : ""),
+            response.status, payload.error?.code, payload.error?.error_subcode,
         );
     }
 
@@ -735,73 +669,7 @@ async function backfillInstagramLocations(
     return locationsUpdated;
 }
 
-async function findAttributionId(messageId: string) {
-    const { data, error } = await supabase
-        .from("conversation_ad_attributions")
-        .select("id")
-        .eq("message_id", messageId)
-        .maybeSingle();
-
-    if (error) return null;
-    return data?.id ?? null;
-}
-
-async function updateInstagramUserLatestAttribution({
-    instagramUserId,
-    receivedAt,
-    values,
-    unitName,
-    requestId,
-}: {
-    instagramUserId: string;
-    receivedAt: string;
-    values: Record<string, string | null>;
-    unitName?: string | null;
-    requestId: string;
-}) {
-    const { data: current, error: readError } = await supabase
-        .from("instagram_users")
-        .select("last_paid_attribution_at, location")
-        .eq("id", instagramUserId)
-        .maybeSingle();
-
-    if (readError) {
-        console.error(
-            `[zernio-webhook:${requestId}] Instagram attribution profile read failed`,
-            readError,
-        );
-        return;
-    }
-
-    const currentAt = current?.last_paid_attribution_at
-        ? new Date(current.last_paid_attribution_at).getTime()
-        : Number.NEGATIVE_INFINITY;
-    const nextAt = new Date(receivedAt).getTime();
-    if (Number.isFinite(nextAt) && nextAt < currentAt) return;
-
-    const updates: Record<string, string | null> = {
-        ...values,
-        last_paid_attribution_at: receivedAt,
-        updated_at: new Date().toISOString(),
-    };
-    if (unitName && !current?.location?.trim()) {
-        updates.location = unitName;
-    }
-
-    const { error } = await supabase
-        .from("instagram_users")
-        .update(updates)
-        .eq("id", instagramUserId);
-
-    if (error) {
-        console.error(
-            `[zernio-webhook:${requestId}] Instagram attribution profile update failed`,
-            error,
-        );
-    }
-}
-
-async function reconcileReferralTunnels(messageIds: Array<string | null>) {
+async function reconcileReferralTunnels(messageIds: Array<string | null>, concurrency = META_LOOKUP_CONCURRENCY) {
     const conversationIds = new Set<string>();
     for (const ids of chunk([...new Set(messageIds.filter((id): id is string => !!id))], BACKFILL_UPDATE_BATCH_SIZE)) {
         const { data, error } = await supabase.from("messages").select("conversation_id")
@@ -809,7 +677,7 @@ async function reconcileReferralTunnels(messageIds: Array<string | null>) {
         if (error) throw error;
         for (const row of data ?? []) conversationIds.add(row.conversation_id);
     }
-    await runWithConcurrency([...conversationIds], META_LOOKUP_CONCURRENCY, id => reconcileConversationTunnel(id));
+    await runWithConcurrency([...conversationIds], concurrency, id => reconcileConversationTunnel(id));
 }
 
 async function runWithConcurrency<T>(
@@ -843,8 +711,15 @@ function toErrorMessage(error: unknown) {
     return error instanceof Error ? error.message : String(error);
 }
 
+class MetaGraphAdError extends Error {
+    constructor(message: string, readonly status: number, readonly code?: number, readonly subcode?: number) {
+        super(message);
+    }
+}
+
 class ConversationAdResolutionError extends Error {
     readonly zernioError: unknown;
+    readonly metaError: unknown;
 
     constructor(zernioError: unknown, metaError: unknown) {
         super(
@@ -852,5 +727,6 @@ class ConversationAdResolutionError extends Error {
         );
         this.name = "ConversationAdResolutionError";
         this.zernioError = zernioError;
+        this.metaError = metaError;
     }
 }
