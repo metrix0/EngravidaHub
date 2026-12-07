@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Legend } from "recharts";
+import { Bar, ComposedChart, Line, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, Skeleton } from "@/components";
 
 type BookingRow = {
@@ -17,12 +17,10 @@ type BookingRow = {
     revenue30: number;
 };
 type BookingData = { cutoff: string; rows: BookingRow[] };
-type Window = "7" | "30" | "all";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const compact = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
+const compact = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", notation: "compact", maximumFractionDigits: 1 });
 const monthLabel = (date: string) => date.slice(5, 7) + "/" + date.slice(0, 4);
-const dateLabel = (date: string) => date.split("-").reverse().join("/");
 const tunnelLabel = (name: string) => ({ "Bio Instagram": "Bio do Instagram", "Site - Home | Engravida": "Home do site", "Entrada Organica": "Entrada orgânica", "__NULL__": "Sem identificação" } as Record<string, string>)[name] ?? name;
 
 function totals(rows: BookingRow[]): BookingRow {
@@ -56,7 +54,6 @@ function RevenueCells({ row }: { row: BookingRow }) {
 export default function BookingRevenueCards({ queryKey }: { queryKey: string }) {
     const [data, setData] = useState<BookingData | null>(null);
     const [failed, setFailed] = useState(false);
-    const [window, setWindow] = useState<Window>("7");
 
     useEffect(() => {
         const controller = new AbortController();
@@ -92,44 +89,40 @@ export default function BookingRevenueCards({ queryKey }: { queryKey: string }) 
     const chart = months.map(({ month, total }) => ({
         month: monthLabel(month),
         investment: total.investment,
-        revenue: window === "7" ? (total.mature7 ? total.revenue7 : null) : window === "30" ? (total.mature30 ? total.revenue30 : null) : total.revenue,
+        revenue: total.revenue,
     }));
     const hasInvestment = chart.some((row) => row.investment !== null);
 
     return <div className="mb-5 space-y-5 min-w-0">
         <Card className="min-w-0">
-            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                <div>
-                    <h3 className="text-lg font-bold text-slate-900">Investimento × faturamento por agendamento</h3>
-                    <p className="mt-1 text-xs text-slate-500">Receita de procedimentos por mês da marcação da primeira avaliação, até {dateLabel(data.cutoff)}.</p>
+            <h3 className="mb-5 text-lg font-bold text-slate-900">Investimento × faturamento por agendamento</h3>
+            <div className="mb-4 flex flex-wrap items-center gap-5 text-xs text-slate-500">
+                <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 rounded-full bg-[#1683ff]" />
+                    <span>Faturamento</span>
                 </div>
-                <div className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1" aria-label="Janela de faturamento">
-                    {([["7", "7 dias"], ["30", "30 dias"], ["all", "Acumulado"]] as const).map(([value, label]) =>
-                        <button key={value} type="button" aria-pressed={window === value} onClick={() => setWindow(value)}
-                            className={"rounded-md px-3 py-1.5 text-xs font-semibold transition-colors " + (window === value ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900")}>{label}</button>
-                    )}
-                </div>
+                {hasInvestment && <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 rounded-full bg-[#d97706]" />
+                    <span>Investimento</span>
+                </div>}
             </div>
-            {months.length ? <>
-                <div className="h-[300px] w-full min-w-0">
-                    <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chart} margin={{ top: 8, right: 12, left: 8, bottom: 0 }}>
-                            <CartesianGrid stroke="#e2e8f0" vertical={false} strokeDasharray="3 3" />
-                            <XAxis dataKey="month" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} />
-                            <YAxis tickFormatter={(value) => "R$ " + compact.format(value)} tick={{ fontSize: 11 }} tickLine={false} axisLine={false} width={85} />
-                            <Tooltip formatter={(value) => money.format(Number(value))} />
-                            <Legend wrapperStyle={{ fontSize: 12 }} />
-                            {hasInvestment && <Bar dataKey="investment" name="Investimento" fill="#1683ff" radius={[4, 4, 0, 0]} />}
-                            <Bar dataKey="revenue" name="Faturamento" fill="#0fbb73" radius={[4, 4, 0, 0]} />
-                        </BarChart>
+            {months.length ? (
+                <div className="h-[335px] min-w-0">
+                    <ResponsiveContainer width="100%" height="100%" debounce={200}>
+                        <ComposedChart data={chart} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
+                            <CartesianGrid strokeDasharray="4 4" stroke="#e2e8f0" />
+                            <XAxis dataKey="month" tick={{ fontSize: 11 }} stroke="#94a3b8" minTickGap={24} />
+                            <YAxis tickFormatter={(value) => compact.format(value)} tick={{ fontSize: 10 }} stroke="#94a3b8" width={66} />
+                            <Tooltip formatter={(value) => money.format(Number(value))} contentStyle={{ borderRadius: 12, border: "1px solid #e2e8f0", fontSize: 12 }} />
+                            <Bar dataKey="revenue" name="Faturamento" fill="#1683ff" radius={[5, 5, 0, 0]} maxBarSize={56} isAnimationActive={false} />
+                            {hasInvestment && <Line dataKey="investment" name="Investimento" type="monotone" stroke="#d97706" strokeWidth={3} dot={{ r: 3, fill: "#d97706" }} isAnimationActive={false} />}
+                        </ComposedChart>
                     </ResponsiveContainer>
                 </div>
-                <p className="mt-2 text-xs text-slate-500">As janelas de 7 e 30 dias incluem apenas avaliações com a janela completa. O investimento corresponde ao período selecionado, não apenas aos pacientes elegíveis.</p>
-            </> : <p className="py-8 text-center text-sm text-slate-500">Nenhum agendamento ou investimento no período.</p>}
+            ) : <p className="py-8 text-center text-sm text-slate-500">Nenhum agendamento ou investimento no período.</p>}
         </Card>
         <Card className="min-w-0">
-            <h3 className="text-lg font-bold text-slate-900">Retorno por mês de agendamento</h3>
-            <p className="mb-4 mt-1 text-xs text-slate-500">Pacientes únicos por mês, com faturamento atribuído somente à primeira marcação no período. NFS-e autorizadas de procedimentos após avaliação atendida. Avaliações, exames, anuidades e outros itens sem procedimento identificado ficam de fora.</p>
+            <h3 className="mb-4 text-lg font-bold text-slate-900">Retorno por mês de agendamento</h3>
             {!hasInvestment && <p className="mb-3 text-xs text-slate-500">Investimento indisponível ou não comparável com os filtros selecionados.</p>}
             {months.map(({ month, rows, total }) => <section key={month} className="mb-5 last:mb-0">
                 <h4 className="mb-2 text-sm font-semibold text-slate-800">{monthLabel(month)}</h4>
@@ -146,7 +139,6 @@ export default function BookingRevenueCards({ queryKey }: { queryKey: string }) 
                 </div>
             </section>)}
             {!months.length && <p className="py-6 text-center text-sm text-slate-500">Nenhum dado no período.</p>}
-            <p className="mt-3 text-xs text-slate-500">Fonte: agendamentos e NFS-e vinculados no Hub. Túnel identificado pela conversa anterior à marcação, com perfil como alternativa. Pacientes que aparecem em mais de um mês são contados em cada mês, mas sua receita não é duplicada.</p>
         </Card>
     </div>;
 }
