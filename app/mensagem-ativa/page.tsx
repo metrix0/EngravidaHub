@@ -125,6 +125,8 @@ type ActiveMessageAnalyticsHistoryItem = {
 
 type ActiveMessageAnalyticsResponse = {
     history: ActiveMessageAnalyticsHistoryItem[];
+    landing_page_history?: ActiveMessageAnalyticsHistoryItem[];
+    landing_page_error?: string;
 };
 
 type ActiveMessageCadenceResponse = {
@@ -1392,6 +1394,8 @@ function TemplateCard({
 
 function ActiveMessageAnalytics({ history }: { history: ActiveMessageSendHistory[] }) {
     const [analyticsHistory, setAnalyticsHistory] = useState<ActiveMessageAnalyticsHistoryItem[]>([]);
+    const [landingPageHistory, setLandingPageHistory] = useState<ActiveMessageAnalyticsHistoryItem[]>([]);
+    const [landingPageError, setLandingPageError] = useState<string | null>(null);
     const [analyticsLoading, setAnalyticsLoading] = useState(true);
     const [analyticsError, setAnalyticsError] = useState<string | null>(null);
     const { period, setPeriod, selectedRange, setSelectedRange, ready: dateFilterReady } = useDashboardDateFilter("30");
@@ -1399,6 +1403,7 @@ function ActiveMessageAnalytics({ history }: { history: ActiveMessageSendHistory
         if (!dateFilterReady) return "";
         const params = new URLSearchParams();
         applyCalendarDateParams({ params, selectedRange, selectedPreset: period });
+        params.set("include_landing_page", "1");
         return params.toString();
     }, [dateFilterReady, period, selectedRange]);
     const historyRefreshKey = history[0]?.id ?? "";
@@ -1412,7 +1417,10 @@ function ActiveMessageAnalytics({ history }: { history: ActiveMessageSendHistory
                 const response = await fetch(`/api/mensagem-ativa/analytics?${analyticsQuery}`, { credentials: "include", cache: "no-store", signal: controller.signal });
                 const json = (await response.json()) as ActiveMessageAnalyticsResponse | { error?: string };
                 if (!response.ok) throw new Error("error" in json && json.error ? json.error : "Não foi possível carregar o desempenho dos envios");
-                setAnalyticsHistory((json as ActiveMessageAnalyticsResponse).history);
+                const result = json as ActiveMessageAnalyticsResponse;
+                setAnalyticsHistory(result.history);
+                setLandingPageHistory(result.landing_page_history ?? []);
+                setLandingPageError(result.landing_page_error ?? null);
             } catch (error) {
                 if (controller.signal.aborted) return;
                 console.error("[mensagem-ativa] failed to load analytics", error);
@@ -1430,7 +1438,7 @@ function ActiveMessageAnalytics({ history }: { history: ActiveMessageSendHistory
             <div className="mb-4 flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><ChartNoAxesCombined size={19} /></div><div><h2 className="font-bold text-slate-950">Desempenho dos envios</h2><p className="mt-1 text-sm text-slate-500">Uso dos templates, volume enviado e resultados.</p></div></div>
             <div aria-hidden={!dateFilterReady} className={`mb-6 flex flex-wrap items-center justify-end gap-2 ${dateFilterReady ? "" : "invisible pointer-events-none select-none"}`}><ButtonGroup value={period} onChange={(value) => { setPeriod(value); setSelectedRange({ start: null, end: null }); }} options={DEFAULT_CALENDAR_PRESETS.map((preset) => ({ value: preset.value, label: preset.label }))}><CalendarButton value={selectedRange} onChange={setSelectedRange} onApply={(range) => { if (range.start) { setPeriod(null); return; } setPeriod(DEFAULT_CALENDAR_PRESETS[0]?.value ?? "yesterday"); }} /></ButtonGroup></div>
             {analyticsError ? <div className="mb-6 rounded-xl border border-red/20 bg-red-soft px-4 py-3 text-sm font-bold text-red">{analyticsError}</div> : null}
-            <div className="grid items-start gap-6 xl:grid-cols-2"><SharedTemplatesUsedCard history={analyticsHistory} loading={initialAnalyticsLoading} /><SharedVolumeResultsCard history={analyticsHistory} loading={initialAnalyticsLoading} /><SharedResgateLeadsCard history={analyticsHistory} loading={initialAnalyticsLoading} /><SharedCadencedMessagesCard history={analyticsHistory} loading={initialAnalyticsLoading} /></div>
+            <div className="grid items-start gap-6 xl:grid-cols-2"><SharedTemplatesUsedCard history={analyticsHistory} loading={initialAnalyticsLoading} /><SharedVolumeResultsCard history={analyticsHistory} loading={initialAnalyticsLoading} /><SharedResgateLeadsCard history={analyticsHistory} loading={initialAnalyticsLoading} />{landingPageError ? <div className="rounded-xl border border-red/20 bg-red-soft px-4 py-3 text-sm font-bold text-red">{landingPageError}</div> : <SharedVolumeResultsCard history={landingPageHistory} loading={analyticsLoading && landingPageHistory.length === 0} title="Fluxo de Resgate de Formulários LP" infoText="Mostra, por dia, os envios automáticos de resgate dos formulários de landing pages, respostas por WhatsApp em até 24 horas e agendamentos registrados em até 30 dias." showTemplateFilter={false} />}<SharedCadencedMessagesCard history={analyticsHistory} loading={initialAnalyticsLoading} /></div>
         </section>
     );
 }
