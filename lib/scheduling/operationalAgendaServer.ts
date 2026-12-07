@@ -7,13 +7,13 @@ import { loadFirstEvaluationBlocks, loadFirstEvaluationOpenings } from "./firstE
 
 const brazilClock = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-async function readAll<T>(query: (cursor: string | null) => PromiseLike<{ data: unknown[] | null; error: unknown }>) {
+async function readAll<T>(query: (cursor: string | null) => PromiseLike<{ data: unknown[] | null; error: unknown }>, pageSize = 500) {
     const rows: T[] = []; let cursor: string | null = null;
     for (;;) {
         const { data, error } = await query(cursor); if (error) throw error;
         if (!data?.length) return rows;
         rows.push(...data as T[]); cursor = String((data.at(-1) as { id: string }).id);
-        if (data.length < 500) return rows;
+        if (data.length < pageSize) return rows;
     }
 }
 
@@ -21,6 +21,7 @@ export async function loadOperationalAgenda({ start, end, unitIds, doctorIds, re
     const from = calendarOnly ? start : [agendaMonthStart(start, includeHistory ? -6 : 0), agendaWeekStart(reportDate ?? agendaDate())].sort()[0];
     const horizonEnd = agendaMonthStart(reportDate ?? agendaDate(), 2);
     const until = calendarOnly ? end : [end, horizonEnd].sort().at(-1)!;
+    const appointmentPageSize = calendarOnly ? 2000 : 500;
     const [agendas, appointments, doctorUnits, blockedEvaluationRanges, firstEvaluationOpenings, raFilter] = await Promise.all([
         readAll<OperationalAgenda>(cursor => {
             let query = supabase.from("clinisys_agendas").select("id,unit_id,unit_name,doctor_id,doctor_name,timezone,slot_duration_minutes,working_hours,exceptions,blocks,procedures,availability_snapshot")
@@ -31,11 +32,11 @@ export async function loadOperationalAgenda({ start, end, unitIds, doctorIds, re
         }),
         readAll<OperationalAppointment & { procedure_name: string | null }>(cursor => {
             let query = supabase.from("appointments").select("id,unit_id,doctor_id,starts_at,ends_at,status,booking_team,source_external_id,procedure_name")
-                .gt("ends_at", `${from}T00:00:00-03:00`).lt("starts_at", `${until}T00:00:00-03:00`).in("status", ["scheduled", "confirmed", "completed", "no_show"]).order("id").limit(500);
+                .gt("ends_at", `${from}T00:00:00-03:00`).lt("starts_at", `${until}T00:00:00-03:00`).in("status", ["scheduled", "confirmed", "completed", "no_show"]).order("id").limit(appointmentPageSize);
             if (unitIds.length) query = query.in("unit_id", unitIds);
             if (doctorIds.length) query = query.in("doctor_id", doctorIds);
             if (cursor) query = query.gt("id", cursor); return query;
-        }),
+        }, appointmentPageSize),
         readAll<{ id: string; name: string; doctor_units: Array<{ unit_id: string; active: boolean }> }>(cursor => {
             let query = supabase.from("doctors").select("id,name,doctor_units!inner(unit_id,active)").eq("active", true).eq("doctor_units.active", true).order("id").limit(500);
             if (unitIds.length) query = query.in("doctor_units.unit_id", unitIds);
