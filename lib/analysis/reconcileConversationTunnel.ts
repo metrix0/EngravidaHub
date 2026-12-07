@@ -4,6 +4,7 @@ import {
     inferTunnelFromReferrals,
     inferTunnelFromTracking,
     isMissingTunnel,
+    selectPreferredTunnel,
     type TunnelReferral,
 } from "@/lib/analysis/tunnelAttribution";
 import { supabase } from "@/lib/supabase/client";
@@ -18,12 +19,6 @@ export async function reconcileConversationTunnel(conversationId: string, analys
     if (!conversation) return;
 
     const { client_id, instagram_user_id } = conversation;
-    if (!isMissingTunnel(conversation.tunnel)) {
-        // The conversation's own tunnel can also fill an empty linked profile.
-        if (client_id || instagram_user_id) await saveTunnel(conversationId, conversation.tunnel);
-        return;
-    }
-
     const { data: referrals, error: referralError } = await supabase.from("conversation_ad_attributions")
         .select("campaign_name,ad_set_name,ad_name,referral_ad_title,messages!inner(text)")
         .eq("messages.conversation_id", conversationId)
@@ -34,18 +29,8 @@ export async function reconcileConversationTunnel(conversationId: string, analys
     if (referralError) throw referralError;
 
     const tracked = inferTunnelFromReferrals(referrals ?? []);
-    if (tracked) {
-        await saveTunnel(conversationId, tracked);
-        return;
-    }
-
     const utmTunnel = client_id ? await loadUtmTunnel(client_id,
         conversation.last_message_at ?? conversation.ended_at ?? conversation.started_at) : null;
-    if (utmTunnel) {
-        await saveTunnel(conversationId, utmTunnel);
-        return;
-    }
-
     if (!analysis) {
         const { data, error: analysisError } = await supabase.from("conversation_analysis")
             .select("tunnel_attribution,pattern_signals").eq("conversation_id", conversationId).maybeSingle();
@@ -53,7 +38,11 @@ export async function reconcileConversationTunnel(conversationId: string, analys
         analysis = data ?? undefined;
     }
     const inferred = analysis && inferTunnelFromAnalysis(analysis);
-    if (inferred) await saveTunnel(conversationId, inferred.tunnel);
+    const selected = selectPreferredTunnel(conversation.tunnel, tracked, utmTunnel, inferred?.tunnel);
+    if (selected && !isMissingTunnel(selected) &&
+        (selected !== conversation.tunnel || client_id || instagram_user_id)) {
+        await saveTunnel(conversationId, selected, conversation.tunnel);
+    }
 }
 
 async function loadUtmTunnel(clientId: string, cutoff: string) {
@@ -73,9 +62,9 @@ async function loadUtmTunnel(clientId: string, cutoff: string) {
     return inferTunnelFromTracking(campaign, data.utm_content, data.utm_term);
 }
 
-async function saveTunnel(conversationId: string, tunnel: string | null) {
+async function saveTunnel(conversationId: string, tunnel: string, expectedTunnel: string | null) {
     const { error } = await supabase.rpc("reconcile_conversation_tunnels", {
-        p_items: [{ conversation_id: conversationId, tunnel }],
+        p_items: [{ conversation_id: conversationId, tunnel, allow_reassign: true, expected_tunnel: expectedTunnel }],
     });
     if (error) throw error;
 }

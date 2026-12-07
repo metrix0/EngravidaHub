@@ -28,12 +28,22 @@ export function isMissingTunnel(tunnel: string | null) {
     return !tunnel?.trim() || fold(tunnel.trim()) === "entrada organica";
 }
 
+const isSpecificTunnel = (tunnel: string | null | undefined): tunnel is Tunnel =>
+    tunnel === "Problemas" || tunnel === "Laqueadura" || tunnel === "LGBT" ||
+    tunnel === "Congelamento" || tunnel === "Tratamentos";
+
+export function selectPreferredTunnel(existing: string | null, ...candidates: Array<string | null | undefined>): string | null {
+    return candidates.find(isSpecificTunnel) ??
+        (isSpecificTunnel(existing) ? existing : null) ??
+        candidates.find(tunnel => tunnel && !isMissingTunnel(tunnel)) ?? existing;
+}
+
 export const TUNNEL_ATTRIBUTION_PROMPT = [
     "Campo tunnel_attribution: atribuição CONSERVADORA do túnel de aquisição, baseada SOMENTE em evidência explícita do CLIENTE.",
     "Use apenas estes túneis já cadastrados: Problemas, Laqueadura, LGBT, Congelamento, Tratamentos, Bio Instagram, Site - Home | Engravida.",
     "Problemas = dificuldade para engravidar/infertilidade; Laqueadura = busca sobre laqueadura/reversão; LGBT = busca explícita por reprodução LGBT/ROPA; Congelamento = preservar/congelar óvulos, sêmen ou embriões; Tratamentos = FIV, inseminação, ovodoação ou tratamento de reprodução assistida.",
     "Bio Instagram exige relato explícito de entrada pelo link da bio; Site - Home | Engravida exige relato explícito de entrada pelo site. Não infira canal de origem apenas por mencionar Instagram/site.",
-    "Priorize uma origem explicitamente declarada pelo cliente sobre um assunto clínico genérico. Se dois túneis forem igualmente plausíveis, não escolha.",
+    "Priorize um interesse clínico específico e explícito sobre Bio Instagram ou Site - Home | Engravida. Se dois túneis específicos forem igualmente plausíveis, não escolha entre eles.",
     "Não use ofertas do bot/atendente, menus, nomes de unidades, demografia presumida, palavras isoladas ou mensagens negadas como prova.",
     "Se houver apenas 'Entrada Organica' ou nenhum sinal específico, NÃO atribua Entrada Organica: use null.",
     "Somente atribua quando houver confiança >= 0.90 e até 3 citações LITERAIS de mensagens do cliente, com message_id correto; sem evidência inequívoca, retorne null.",
@@ -118,26 +128,27 @@ export function inferTunnelFromAnalysis(analysis: {
     pattern_signals?: unknown;
 }): TunnelAttribution {
     const saved = tunnelAttributionSchema.safeParse(analysis.tunnel_attribution);
-    if (saved.success && saved.data && saved.data.confidence >= 0.90) return saved.data;
+    const validated = saved.success && saved.data && saved.data.confidence >= 0.90 ? saved.data : null;
+    if (validated && isSpecificTunnel(validated.tunnel)) return validated;
 
     const parsed = patternSignalsSchema.safeParse(analysis.pattern_signals);
-    if (!parsed.success) return null;
+    if (!parsed.success) return validated;
     const matches = parsed.data.flatMap(signal => {
         if (signal.category !== "treatment_interest" || signal.confidence < 0.90) return [];
         const tunnel = Object.hasOwn(legacyTreatmentTunnels, signal.value)
             ? legacyTreatmentTunnels[signal.value]
             : inferTunnelFromTracking(signal.label);
-        return tunnel && signal.evidence.some(item => hasAffirmativeSupport(tunnel, item.quote))
+        return isSpecificTunnel(tunnel) && signal.evidence.some(item => hasAffirmativeSupport(tunnel, item.quote))
             ? [{ signal, tunnel }]
             : [];
     });
-    if (new Set(matches.map(match => match.tunnel)).size !== 1) return null;
+    if (new Set(matches.map(match => match.tunnel)).size !== 1) return validated;
     const strongest = matches.sort((a, b) => b.signal.confidence - a.signal.confidence)[0];
     return strongest ? {
         tunnel: strongest.tunnel,
         confidence: strongest.signal.confidence,
         evidence: strongest.signal.evidence.slice(0, 3),
-    } : null;
+    } : validated;
 }
 
 // Campaign/ad/UTM metadata is acquisition evidence and takes precedence over AI
