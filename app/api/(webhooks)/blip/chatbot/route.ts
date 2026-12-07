@@ -2,6 +2,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { supabase } from "@/lib/supabase/client";
 
 import {
     buildChatbotSessionKey,
@@ -61,16 +62,32 @@ export async function POST(request: Request) {
     }
 
     try {
+        const sessionKey = buildChatbotSessionKey(parsed.data.phone);
         const response = await processChatbotMessage({
             message: parsed.data.message,
             stage: parsed.data.stage,
             phone: parsed.data.phone,
-            sessionKey: buildChatbotSessionKey(parsed.data.phone),
+            sessionKey,
             signal: AbortSignal.any([
                 request.signal,
                 AbortSignal.timeout(25_000),
             ]),
         });
+
+        // Keep tracking failures separate from the live bot response.
+        try {
+            const { error } = await supabase.rpc("record_chatbot_attendance", {
+                p_session_key: sessionKey,
+                p_message: parsed.data.message,
+                p_reply: response.reply,
+                p_action: response.action,
+                p_stage: response.stage,
+                p_options: response.options,
+            }).abortSignal(AbortSignal.timeout(1500));
+            if (error) console.error("[blip-chatbot] attendance tracking failed", error.code);
+        } catch {
+            console.error("[blip-chatbot] attendance tracking failed");
+        }
 
         return NextResponse.json(response, {
             headers: { "Cache-Control": "no-store" },

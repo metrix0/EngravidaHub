@@ -25,6 +25,7 @@ const VALID_TAB_IDS = new Set([
     "orcamentos",
     "inteligencia_agenda",
     "mensagem_ativa",
+    "robo_atendimento",
     "internos",
     "clientes",
     "funil",
@@ -352,6 +353,10 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
     try {
+        const access = await getServerTabAccess("usuarios");
+        if (access.ok === false) {
+            return NextResponse.json({ error: access.error }, { status: access.status });
+        }
         return await saveUserPermissions(await request.json());
     } catch (error) {
         return NextResponse.json({

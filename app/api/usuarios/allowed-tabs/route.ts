@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { supabase } from "@/lib";
+import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 
 const VALID_TAB_IDS = new Set([
     "dashboard",
@@ -20,6 +21,7 @@ const VALID_TAB_IDS = new Set([
     "orcamentos",
     "inteligencia_agenda",
     "mensagem_ativa",
+    "robo_atendimento",
     "internos",
     "clientes",
     "funil",
@@ -27,6 +29,10 @@ const VALID_TAB_IDS = new Set([
 
 export async function PATCH(request: NextRequest) {
     try {
+        const access = await getServerTabAccess("usuarios");
+        if (access.ok === false) {
+            return NextResponse.json({ error: access.error }, { status: access.status });
+        }
         const body = await request.json();
         const authUserId =
             typeof body.auth_user_id === "string"

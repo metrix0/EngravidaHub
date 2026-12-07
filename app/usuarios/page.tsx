@@ -53,6 +53,7 @@ type TabId =
     | "orcamentos"
     | "inteligencia_agenda"
     | "mensagem_ativa"
+    | "robo_atendimento"
     | "internos"
     | "clientes"
     | "funil";
@@ -192,6 +193,7 @@ const TABS: PermissionTab[] = [
     { id: "orcamentos", label: "Orçamentos", href: "/orcamentos", color: "green", position: 65.25 },
     { id: "inteligencia_agenda", label: "Inteligência Agenda", href: "/inteligencia-agenda", color: "green", position: 65.5 },
     { id: "mensagem_ativa", label: "Mensagem Ativa", href: "/mensagem-ativa", color: "green", position: 66 },
+    { id: "robo_atendimento", label: "Robô Atendimento", href: "/robo-atendimento", color: "green", position: 67 },
     { id: "internos", label: "Internos", href: "/internos", color: "red", position: 70 },
     { id: "clientes", label: "Clientes", href: "/clientes", color: "green", position: 80 },
     { id: "funil", label: "Funil", href: "/funil", color: "green", position: 90 },
@@ -220,6 +222,7 @@ const PRESETS: PermissionPreset[] = [
             "orcamentos",
             "inteligencia_agenda",
             "mensagem_ativa",
+            "robo_atendimento",
             "internos",
             "clientes",
             "funil",
