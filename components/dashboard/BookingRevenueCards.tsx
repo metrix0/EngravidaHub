@@ -46,9 +46,8 @@ function RevenueCells({ row }: { row: BookingRow }) {
         row.mature7 > 0 ? money.format(row.revenue7) : "—",
         row.mature30.toLocaleString("pt-BR"),
         row.mature30 > 0 ? money.format(row.revenue30) : "—",
-        row.investment !== null && row.investment > 0 ? (row.revenue / row.investment).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "×" : "—",
     ];
-    return <>{cells.map((cell, i) => <td key={i} className="whitespace-nowrap px-3 py-3 text-right tabular-nums">{cell}</td>)}</>;
+    return <>{cells.map((cell, i) => <td key={i} className={`whitespace-nowrap px-3 py-3 text-right ${i === 1 ? "font-semibold text-slate-700" : "text-slate-600"}`}>{cell}</td>)}</>;
 }
 
 function historyQuery(queryKey: string) {
@@ -163,11 +162,11 @@ export default function BookingRevenueCards({ queryKey }: { queryKey: string }) 
                 {months.length > 1 && <h4 className="mb-2 text-sm font-semibold text-slate-800">{monthLabel(month)}</h4>}
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
                     <table className="w-full text-left text-sm">
-                        <thead className="bg-slate-50 text-xs font-bold text-slate-600">
-                            <tr><th scope="col" className="px-3 py-3">Túnel ou origem</th>{["Pacientes", "Investido", "Custo/agend.", "Faturamento", "Aval. 7d", "Fatur. 7d", "Aval. 30d", "Fatur. 30d", "Razão"].map((label) => <th key={label} scope="col" className="whitespace-nowrap px-3 py-3 text-right">{label}</th>)}</tr>
+                        <thead className="bg-slate-50 text-xs font-bold text-slate-500">
+                            <tr><th scope="col" className="px-3 py-3">Túnel ou origem</th>{["Pacientes", "Investido", "Custo/agend.", "Faturamento", "Aval. 7d", "Fatur. 7d", "Aval. 30d", "Fatur. 30d"].map((label) => <th key={label} scope="col" className="whitespace-nowrap px-3 py-3 text-right">{label}</th>)}</tr>
                         </thead>
-                        <tbody>{rows.map((row) => <tr key={row.tunnel} className="border-t border-slate-100 text-slate-700 hover:bg-slate-50">
-                            <th scope="row" className="px-3 py-3 font-semibold text-slate-800">{tunnelLabel(row.tunnel)}</th><RevenueCells row={row} />
+                        <tbody>{rows.map((row) => <tr key={row.tunnel} className="border-t border-slate-100 text-sm hover:bg-slate-50">
+                            <th scope="row" className="px-3 py-3 font-medium text-slate-700">{tunnelLabel(row.tunnel)}</th><RevenueCells row={row} />
                         </tr>)}</tbody>
                         <tfoot><tr className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-900"><th scope="row" className="px-3 py-3">Total</th><RevenueCells row={total} /></tr></tfoot>
                     </table>
