@@ -714,11 +714,10 @@ async function executeSend({
                 ? 500
                 : 502;
         const message =
-            error instanceof BlipApiError ||
-            error instanceof BlipConfigurationError ||
-            error instanceof ZernioApiError ||
-            error instanceof ZernioConfigurationError
-                ? error.message
+            thread.channel === "Facebook" &&
+            error instanceof ZernioApiError &&
+            (error.code === "551" || /\(#551\)/.test(error.message))
+                ? "O Messenger não permite enviar mensagens para esta pessoa no momento. Se possível, utilize outro canal de contato."
                 : error instanceof Error
                     ? error.message
                     : `Não foi possível enviar a mensagem pelo ${
