@@ -11,15 +11,15 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-// Disabled: do not register in vercel.json until the template and hours are confirmed.
-// Proposed schedule (UTC): */30 11-20 * * 1-5 = Mon-Fri, 08:00-17:30 Sao Paulo.
-const CONFIG = { enabled: false, startHour: 8, endHour: 18 };
+// Schedule (UTC): */30 11-20 * * 1-5 = Mon-Fri, 08:00-17:30 Sao Paulo.
+const CONFIG = { enabled: true, startHour: 8, endHour: 18 };
 const TEMPLATE: ActiveMessageTemplate = {
     id: "resgate_formulario_lp",
     name: "Resgate — Formulário LP",
     category: "marketing",
+    // BLiP owns the message body; this automated sender does not render a preview.
     preview: "",
-    blip_template_name: "",
+    blip_template_name: "resgate_formulario_lp",
     active_campaign: { flow_id: "", state_id: "", masterstate: "fluxocampanhaativa@msging.net" },
     parameters: [{ key: "1", source: { type: "database", field: "client_first_name" } }],
 };
@@ -58,7 +58,7 @@ export async function GET(request: Request) {
         return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
     if (!CONFIG.enabled) return NextResponse.json({ ok: true, skipped: true, reason: "disabled", sent_count: 0 });
-    if (!TEMPLATE.blip_template_name.trim() || !TEMPLATE.preview.trim()) {
+    if (!TEMPLATE.blip_template_name.trim()) {
         return NextResponse.json({ ok: true, skipped: true, reason: "template_not_configured", sent_count: 0 });
     }
     if (!canStartSend()) return NextResponse.json({ ok: true, skipped: true, reason: "outside_business_hours", sent_count: 0 });
