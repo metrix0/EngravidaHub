@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     if (access.ok === false) return NextResponse.json({ error: access.error }, { status: access.status });
     const unitIds = access.permission.unit_lock ? [access.permission.unit_lock.id] : parsed.data.unitIds;
     try {
-        const report = await loadOperationalAgenda({ ...parsed.data, unitIds, includeHistory: parsed.data.view === "calendar" });
+        const report = await loadOperationalAgenda({ ...parsed.data, unitIds, includeHistory: parsed.data.view === "calendar", calendarOnly: parsed.data.view === "calendar" && params.get("calendar_only") === "1" });
         return NextResponse.json({ ok: true, report }, { headers: { "Cache-Control": "private, no-store" } });
     } catch (error) {
         console.error("[agenda-reports] failed", error);

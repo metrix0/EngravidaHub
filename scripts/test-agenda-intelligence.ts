@@ -249,6 +249,14 @@ const blockedAndBooked = buildOperationalAgenda({ ...operationalBase, agendas: [
 assert.equal(blockedAndBooked.counts.total, 5);
 assert.equal(blockedAndBooked.counts.occupancy, 20);
 assert.equal(blockedAndBooked.counts.raOccupancy, 20);
+// The calendar-only calculation must preserve visible data without the history horizon.
+for (const sample of [operationalBase, { ...operationalBase, agendas: [unavailable], appointments: [{ ...appointment("booked", "08:00", "08:45"), booking_team: "ra" as const }, { ...appointment("past", "08:00", "08:45"), starts_at: "2026-09-28T08:00:00-03:00", ends_at: "2026-09-28T08:45:00-03:00" }] }]) {
+    const full = buildOperationalAgenda(sample);
+    const visible = buildOperationalAgenda({ ...sample, calendarOnly: true });
+    for (const key of ["counts", "byUnit", "byDoctor", "slots", "blocks", "daily"] as const) {
+        assert.deepEqual(visible[key], full[key], `calendar-only must preserve ${key}`);
+    }
+}
 assert.equal(normalizeAgendaText("HOR├üRIO DE ALMO├çO"), "HORÁRIO DE ALMOÇO");
 assert.equal(normalizeAgendaText("Almo├ºo 12h ├ás 14h"), "Almoço 12h às 14h");
 assert.equal(normalizeAgendaText("Férias / São Paulo / Almoço"), "Férias / São Paulo / Almoço");

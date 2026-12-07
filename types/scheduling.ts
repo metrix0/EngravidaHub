@@ -136,6 +136,15 @@ export type CalendarAppointment = {
     doctor: SchedulingDoctorOption | null;
 };
 
+export type CalendarAppointmentSummary = Pick<CalendarAppointment,
+    "id" | "source" | "source_external_id" | "booking_team" | "client_id" | "thread_id" |
+    "unit_id" | "doctor_id" | "starts_at" | "ends_at" | "status" | "format" |
+    "procedure_name" | "patient_name" | "created_at" | "updated_at"
+> & {
+    unit: Pick<SchedulingUnitOption, "id" | "name"> | null;
+    doctor: Pick<SchedulingDoctorOption, "id" | "name"> | null;
+};
+
 export type AppointmentDayNote = {
     id: string;
     note_date: string;

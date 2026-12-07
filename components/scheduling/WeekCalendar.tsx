@@ -21,7 +21,7 @@ import { formatDoctorName } from "@/lib/scheduling/formatDoctorName";
 import { AGENDA_NOTE_COLOR, percent } from "./AgendaIndicators";
 import type {
     AppointmentDayNote,
-    CalendarAppointment,
+    CalendarAppointmentSummary,
     SchedulingDoctorOption,
     SchedulingUnitOption,
 } from "@/types/scheduling";
@@ -36,7 +36,7 @@ type Props = {
     monthView?: boolean;
     month?: number;
     weekDays: Date[];
-    appointments: CalendarAppointment[];
+    appointments: CalendarAppointmentSummary[];
     notes: AppointmentDayNote[];
     blocks?: AgendaBlock[];
     freeSlots?: AgendaFreeSlot[];
@@ -49,17 +49,17 @@ type Props = {
     onPrefetchRecovery?: (vacancyId: number) => void;
     selectedAppointmentId: string | null;
     loading: boolean;
-    onSelectAppointment: (appointment: CalendarAppointment) => void;
+    onSelectAppointment: (appointment: CalendarAppointmentSummary) => void;
     onMoveAppointment: (
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
         startsAt: string,
         endsAt: string,
     ) => Promise<void>;
     onResizeAppointment: (
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
         endsAt: string,
     ) => Promise<void>;
-    onDeleteAppointment: (appointment: CalendarAppointment) => Promise<void>;
+    onDeleteAppointment: (appointment: CalendarAppointmentSummary) => Promise<void>;
     onAddNote: (dateKey: string) => Promise<void>;
     onEditNote: (note: AppointmentDayNote) => Promise<void>;
     onDeleteNote: (note: AppointmentDayNote) => Promise<void>;
@@ -75,7 +75,7 @@ type Confirm = {
 
 export default function WeekCalendar(props: Props) {
     const [resize, setResize] = useState<{ id: string; end: string } | null>(null);
-    const [expandedGroup, setExpandedGroup] = useState<CalendarAppointment[] | null>(null);
+    const [expandedGroup, setExpandedGroup] = useState<CalendarAppointmentSummary[] | null>(null);
     const [expandedFreeSlots, setExpandedFreeSlots] = useState<AgendaFreeSlot[] | null>(null);
     const [expandedNoteIds, setExpandedNoteIds] = useState<string[]>([]);
     const expandedNotes = props.notes.filter(note => expandedNoteIds.includes(note.id));
@@ -176,7 +176,7 @@ export default function WeekCalendar(props: Props) {
     }, [props.freeSlots, loads]);
 
     const appointmentsByDay = useMemo(() => {
-        const grouped = new Map<string, CalendarAppointment[]>();
+        const grouped = new Map<string, CalendarAppointmentSummary[]>();
 
         props.appointments.forEach((appointment) => {
             const dayKey = dateKeyIso(appointment.starts_at);
@@ -264,7 +264,7 @@ export default function WeekCalendar(props: Props) {
 
     function beginResize(
         event: PointerEvent<HTMLButtonElement>,
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
     ) {
         event.preventDefault();
         event.stopPropagation();
@@ -1287,7 +1287,7 @@ function groupFreeSlotStarts(slots: AgendaFreeSlot[]) {
     return [...groups.values()].sort((a, b) => a.startMinutes - b.startMinutes);
 }
 
-function appointmentColor(appointment: CalendarAppointment) {
+function appointmentColor(appointment: CalendarAppointmentSummary) {
     return appointment.status === "cancelled" ? AGENDA_COLORS.cancelled : AGENDA_COLORS[appointment.booking_team ?? "unknown"];
 }
 
@@ -1295,13 +1295,13 @@ type AppointmentGroup = {
     id: string;
     startsAt: string;
     endsAt: string;
-    appointments: CalendarAppointment[];
+    appointments: CalendarAppointmentSummary[];
 };
 
-function splitAppointmentGroups(appointments: CalendarAppointment[]) {
+function splitAppointmentGroups(appointments: CalendarAppointmentSummary[]) {
     const groups: AppointmentGroup[] = [];
-    const individual: CalendarAppointment[] = [];
-    let current: CalendarAppointment[] = [];
+    const individual: CalendarAppointmentSummary[] = [];
+    let current: CalendarAppointmentSummary[] = [];
     let activeEnds: number[] = [];
     let currentEnd = -Infinity;
     let maximumConcurrent = 0;
