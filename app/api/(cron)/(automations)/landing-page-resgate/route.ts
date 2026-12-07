@@ -4,7 +4,7 @@ import {
     getActiveMessageTemplateParameters,
     type ActiveMessageTemplate,
 } from "@/lib/active-messages/templates";
-import { assertBlipActiveTemplateReady, sendBlipActiveTemplateMessage } from "@/lib/blip/sendBlipActiveTemplateMessage";
+import { sendBlipActiveTemplateMessage } from "@/lib/blip/sendBlipActiveTemplateMessage";
 import { supabase } from "@/lib/supabase/client";
 
 export const runtime = "nodejs";
@@ -66,21 +66,6 @@ export async function GET(request: Request) {
     const started = Date.now();
     let checked = 0, attempted = 0, sent = 0, failed = 0, skipped = 0;
     try {
-        const { data: pending, error: pendingError } = await supabase
-            .from("landing_page_leads").select("id")
-            .is("followup_processed_at", null)
-            .lte("created_at", new Date(Date.now() - 60 * 60 * 1000).toISOString())
-            .limit(1);
-        if (pendingError) throw new Error("Could not check pending landing page leads");
-        if (pending?.length) {
-            // Validate approval and parameters before claiming any lead (claims are final).
-            await assertBlipActiveTemplateReady({
-                template: TEMPLATE,
-                messageParams: getActiveMessageTemplateParameters({ template: TEMPLATE, clientName: "Teste" }),
-            });
-        } else {
-            return NextResponse.json({ ok: true, checked_count: 0, sent_count: 0, failed_count: 0, skipped_count: 0 });
-        }
         while (checked < MAX_CHECKS && attempted < MAX_SENDS && Date.now() - started < WORK_BUDGET_MS && canStartSend()) {
             const { data, error } = await supabase.rpc("claim_landing_page_lead_followup").maybeSingle();
             if (error) throw new Error("Could not claim landing page lead");
