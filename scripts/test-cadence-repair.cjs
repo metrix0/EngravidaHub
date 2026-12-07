@@ -99,7 +99,7 @@ async function checkHistory(file) {
   assert.ok(seenMetrics.includes('real'));
   assert.ok(!seenMetrics.includes(fake.id));
 }
-async function checkNewerPromptGuard() {
+async function checkPromptVersionGuard() {
   const row = { id: 'analysis', status: 'processing', prompt_version: 'unit-macro-v10-future' };
   const unitRows = [{ id: 'unit', name: 'Bauru', active: true }];
   function analysisQuery(table) {
@@ -136,10 +136,15 @@ async function checkNewerPromptGuard() {
   circularError.self = circularError;
   assert.notEqual(pipeline.formatAnalysisError(circularError), '[object Object]');
   assert.notEqual(pipeline.formatAnalysisError({ code: 'PGRST123' }), '[object Object]');
-  const result = await pipeline.collectUnitAnalysis({ unit: 'unit', type: 'weekly', periodEnd: '2026-10-04' });
-  assert.equal(result.reason, 'newer_prompt_version');
-  assert.equal(result.status, 'processing');
-  assert.equal(row.status, 'processing');
+  for (const version of ['unit-macro-v10-future', 'unit-macro-v8-older', 'unit-macro-v9-different']) {
+    row.prompt_version = version;
+    const result = await pipeline.collectUnitAnalysis({ unit: 'unit', type: 'weekly', periodEnd: '2026-10-04' });
+    assert.equal(result.reason, 'prompt_version_mismatch');
+    assert.equal(result.skipped, true);
+    assert.equal(result.prompt_version, version);
+    assert.equal(result.status, 'processing');
+    assert.equal(row.status, 'processing');
+  }
 }
 (async () => {
   const cron = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8')).crons
@@ -170,6 +175,6 @@ async function checkNewerPromptGuard() {
   assert.equal(dbReads, 0);
   await checkHistory('app/api/mensagem-ativa/route.ts');
   await checkHistory('app/api/mensagem-ativa/analytics/route.ts');
-  await checkNewerPromptGuard();
-  console.log('PASS: cron route; 200/day without catch-up or duplicate slots; short final batch; synthetic send excluded from history and metrics; older collectors cannot downgrade newer analyses.');
+  await checkPromptVersionGuard();
+  console.log('PASS: cron route; 200/day without catch-up or duplicate slots; short final batch; synthetic send excluded from history and metrics; collectors cannot reprocess mismatched prompt versions.');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
