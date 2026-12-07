@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
+import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 import { getCurrentAttendantFromRequest } from "@/lib/attendants/getCurrentAttendantFromRequest";
 import { supabase } from "@/lib/supabase/client";
 import { FIRST_EVALUATION_BLOCKED, isFirstEvaluationBlocked } from "@/lib/scheduling/firstEvaluationBlocks";
@@ -54,6 +55,26 @@ const updateSchema = z
         addToFivFunnel: z.boolean().optional().default(false),
     })
     .strict();
+
+export async function GET(
+    _request: Request,
+    { params }: { params: Promise<{ appointmentId: string }> },
+) {
+    try {
+        const access = await getServerTabAccess("agendamentos");
+        if (access.ok === false) return NextResponse.json({ ok: false, error: access.error }, { status: access.status });
+        const { appointmentId } = await params;
+        if (!z.uuid().safeParse(appointmentId).success) return NextResponse.json({ ok: false, error: "Invalid appointment ID" }, { status: 400 });
+        const appointment = await fetchAppointmentById(supabase, appointmentId);
+        if (!appointment || (access.permission.unit_lock && access.permission.unit_lock.id !== appointment.unit_id)) {
+            return NextResponse.json({ ok: false, error: "Appointment not found" }, { status: 404 });
+        }
+        return NextResponse.json({ ok: true, appointment });
+    } catch (error) {
+        console.error("[appointments:detail] failed", error);
+        return NextResponse.json({ ok: false, error: "Não foi possível carregar o agendamento." }, { status: 500 });
+    }
+}
 
 export async function PATCH(
     request: Request,

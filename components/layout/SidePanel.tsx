@@ -6,6 +6,7 @@ import { createBrowserClient } from "@supabase/ssr";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+    Bot,
     BriefcaseBusiness,
     CalendarDays,
     CalendarSearch,
@@ -177,6 +178,12 @@ const defaultItems: SidePanelEntry[] = [
         href: "/mensagem-ativa",
         icon: <Send size={18} />,
         tabId: "mensagem_ativa",
+    },
+    {
+        label: "Robô Atendimento",
+        href: "/robo-atendimento",
+        icon: <Bot size={18} />,
+        tabId: "robo_atendimento",
     },
     { type: "separator", id: "usuarios" },
     {

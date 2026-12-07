@@ -33,6 +33,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/zernio-attribution",
+      "schedule": "2-57/5 * * * *"
+    },
+    {
       "path": "/api/clinisys/bigquery?daysBack=120&limit=9999",
       "schedule": "0 3 * * 1"
     },

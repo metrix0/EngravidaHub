@@ -43,6 +43,7 @@ import type {
     AppointmentDayNote,
     AppointmentStatus,
     CalendarAppointment,
+    CalendarAppointmentSummary,
     SchedulingDoctorOption,
     SchedulingUnitOption,
 } from "@/types/scheduling";
@@ -71,13 +72,14 @@ export default function AppointmentsPage() {
     const [weekStart, setWeekStart] = useState(() => startOfWeekSunday(new Date()));
     const [units, setUnits] = useState<SchedulingUnitOption[]>([]);
     const [doctors, setDoctors] = useState<SchedulingDoctorOption[]>([]);
-    const [appointments, setAppointments] = useState<CalendarAppointment[]>([]);
+    const [appointments, setAppointments] = useState<CalendarAppointmentSummary[]>([]);
     const [notes, setNotes] = useState<AppointmentDayNote[]>([]);
     const [noteDialog, setNoteDialog] = useState<{ dateKey: string; note?: AppointmentDayNote } | null>(null);
     const [noteSaving, setNoteSaving] = useState(false);
     const [noteError, setNoteError] = useState<string | null>(null);
     const [selectedAppointmentId, setSelectedAppointmentId] =
         useState<string | null>(null);
+    const [appointmentDetail, setAppointmentDetail] = useState<{ id: string; appointment: CalendarAppointment | null; error: string | null } | null>(null);
     const [schedulingPanelOpen, setSchedulingPanelOpen] = useState(false);
     const [freeOnly, setFreeOnly] = useState(false);
     const [recoveryVacancies, setRecoveryVacancies] = useState<RecoveryVacancy[]>([]);
@@ -92,9 +94,9 @@ export default function AppointmentsPage() {
     const [agendaReport, setAgendaReport] = useState<(OperationalAgendaReport & { missingDoctors?: Array<{ doctorName: string }>; raFirstEvaluationCounts?: Record<string, number>; raRules?: RaRules; firstEvaluationOpenings?: FirstEvaluationOpenings }) | null>(null);
     const [loadingReport, setLoadingReport] = useState(true);
     const [reportError, setReportError] = useState<string | null>(null);
-    const [monthlyMetricsReport, setMonthlyMetricsReport] = useState<OperationalAgendaReport | null>(null);
-    const [loadingMonthlyMetrics, setLoadingMonthlyMetrics] = useState(false);
-    const [monthlyMetricsError, setMonthlyMetricsError] = useState<string | null>(null);
+    const [fullMetricsReport, setFullMetricsReport] = useState<OperationalAgendaReport | null>(null);
+    const [loadingFullMetrics, setLoadingFullMetrics] = useState(false);
+    const [fullMetricsError, setFullMetricsError] = useState<string | null>(null);
 
     const [unitValues, setUnitValues] = useState<string[]>(() =>
         lockedUnitId ? [lockedUnitId] : [],
@@ -104,9 +106,12 @@ export default function AppointmentsPage() {
     const [formatValues, setFormatValues] = useState<string[]>([]);
     const [raFilterValues, setRaFilterValues] = useState<string[]>([]);
     const [search, setSearch] = useState("");
+    const [debouncedSearch, setDebouncedSearch] = useState("");
 
     const [loadingOptions, setLoadingOptions] = useState(true);
     const [loadingCalendar, setLoadingCalendar] = useState(true);
+    const [refreshingCalendar, setRefreshingCalendar] = useState(false);
+    const loadedCalendarQuery = useRef<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [reloadKey, setReloadKey] = useState(0);
 
@@ -125,13 +130,11 @@ export default function AppointmentsPage() {
     const rangeEnd = formatLocalDateKey(addDays(weekDays[weekDays.length - 1], 1));
     const monthStart = formatLocalDateKey(new Date(weekStart.getFullYear(), weekStart.getMonth(), 1));
     const monthEnd = formatLocalDateKey(new Date(weekStart.getFullYear(), weekStart.getMonth() + 1, 1));
-    const metricsReport = monthView
-        ? monthlyMetricsReport?.start === monthStart && monthlyMetricsReport.end === monthEnd ? monthlyMetricsReport : null
-        : agendaReport;
-    const metricsError = monthView ? monthlyMetricsError : reportError;
-    const metricsLoading = monthView
-        ? metricsOpen && (loadingMonthlyMetrics || (!metricsReport && !metricsError))
-        : loadingReport;
+    const metricsStart = monthView ? monthStart : rangeStart;
+    const metricsEnd = monthView ? monthEnd : rangeEnd;
+    const metricsReport = fullMetricsReport?.start === metricsStart && fullMetricsReport.end === metricsEnd ? fullMetricsReport : null;
+    const metricsError = fullMetricsError ?? (!metricsReport ? reportError : null);
+    const metricsLoading = metricsOpen && (loadingFullMetrics || (!metricsReport && !metricsError));
 
     const visibleDoctors = useMemo(() => {
         const filtered = unitValues.length === 0
@@ -143,13 +146,22 @@ export default function AppointmentsPage() {
         );
     }, [doctors, unitValues]);
 
-    const selectedAppointment = useMemo(
+    const selectedSummary = useMemo(
         () =>
             appointments.find(
                 (appointment) => appointment.id === selectedAppointmentId,
             ) ?? null,
         [appointments, selectedAppointmentId],
     );
+    const selectedAppointment = selectedSummary && appointmentDetail?.id === selectedAppointmentId ? appointmentDetail.appointment : null;
+    const detailLoading = Boolean(selectedSummary && appointmentDetail?.id !== selectedAppointmentId);
+    const detailError = selectedSummary && appointmentDetail?.id === selectedAppointmentId ? appointmentDetail.error : null;
+
+    function selectAppointment(id: string | null) {
+        if (id === selectedAppointmentId) return;
+        setAppointmentDetail(null);
+        setSelectedAppointmentId(id);
+    }
 
     const visibleNotes = useMemo(
         () =>
@@ -203,8 +215,29 @@ export default function AppointmentsPage() {
     );
 
     useEffect(() => {
-        if (lockedUnitId) setUnitValues([lockedUnitId]);
+        if (lockedUnitId) setUnitValues(current => current.length === 1 && current[0] === lockedUnitId ? current : [lockedUnitId]);
     }, [lockedUnitId]);
+
+    useEffect(() => {
+        const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
+        return () => window.clearTimeout(timer);
+    }, [search]);
+
+    useEffect(() => {
+        if (!selectedAppointmentId) return;
+        const controller = new AbortController();
+        void (async () => {
+            try {
+                const response = await fetch(`/api/scheduling/appointments/${selectedAppointmentId}`, { cache: "no-store", signal: controller.signal });
+                const json = await response.json();
+                if (!response.ok) throw new Error(json.error ?? "Não foi possível carregar o agendamento.");
+                if (!controller.signal.aborted) setAppointmentDetail({ id: selectedAppointmentId, appointment: json.appointment, error: null });
+            } catch (error) {
+                if (!controller.signal.aborted) setAppointmentDetail({ id: selectedAppointmentId, appointment: null, error: error instanceof Error ? error.message : "Não foi possível carregar o agendamento." });
+            }
+        })();
+        return () => controller.abort();
+    }, [selectedAppointmentId, reloadKey]);
 
     useEffect(() => {
         let active = true;
@@ -237,28 +270,32 @@ export default function AppointmentsPage() {
             }
         }
 
-        void loadOptions();
+        const timer = window.setTimeout(() => void loadOptions(), 0);
         return () => {
+            window.clearTimeout(timer);
             active = false;
         };
     }, []);
 
     const loadCalendar = useCallback(async (signal?: AbortSignal) => {
-        setLoadingCalendar(true);
+        setRefreshingCalendar(true);
         setError(null);
 
         try {
             const params = new URLSearchParams({
                 start: rangeStart,
                 end: rangeEnd,
+                calendar: "1",
             });
 
             for (const value of unitValues) params.append("unit_ids", value);
             for (const value of doctorValues) params.append("doctor_ids", value);
             for (const value of statusValues) params.append("statuses", value);
             for (const value of formatValues) params.append("formats", value);
-            if (search.trim()) params.set("search", search.trim());
+            if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
 
+            const queryKey = params.toString();
+            setLoadingCalendar(loadedCalendarQuery.current !== queryKey);
             const [appointmentsResponse, notesResponse] = await Promise.all([
                 fetch(`/api/scheduling/appointments?${params.toString()}`, {
                     cache: "no-store",
@@ -287,6 +324,8 @@ export default function AppointmentsPage() {
                 );
             }
 
+            if (signal?.aborted) return;
+            loadedCalendarQuery.current = queryKey;
             setAppointments(appointmentsJson.appointments ?? []);
             setNotes(notesJson.notes ?? []);
         } catch (loadError) {
@@ -297,7 +336,7 @@ export default function AppointmentsPage() {
                     : "Não foi possível carregar o calendário.",
             );
         } finally {
-            if (!signal?.aborted) setLoadingCalendar(false);
+            if (!signal?.aborted) { setLoadingCalendar(false); setRefreshingCalendar(false); }
         }
     }, [
         rangeStart,
@@ -306,22 +345,22 @@ export default function AppointmentsPage() {
         doctorValues,
         statusValues,
         formatValues,
-        search,
+        debouncedSearch,
     ]);
 
     useEffect(() => {
         const controller = new AbortController();
-        void loadCalendar(controller.signal);
-        return () => controller.abort();
+        const timer = window.setTimeout(() => void loadCalendar(controller.signal), 0);
+        return () => { window.clearTimeout(timer); controller.abort(); };
     }, [loadCalendar, reloadKey]);
 
     useEffect(() => {
         const controller = new AbortController();
-        const params = new URLSearchParams({ start: rangeStart, end: rangeEnd });
+        const params = new URLSearchParams({ start: rangeStart, end: rangeEnd, calendar_only: "1" });
         unitValues.forEach(id => params.append("unit_ids", id));
         doctorValues.forEach(id => params.append("doctor_ids", id));
         setLoadingReport(true); setReportError(null);
-        void (async () => {
+        const timer = window.setTimeout(() => { void (async () => {
             try {
                 const response = await fetch(`/api/scheduling/reports?${params}`, { cache: "no-store", signal: controller.signal });
                 const json = await response.json();
@@ -330,35 +369,35 @@ export default function AppointmentsPage() {
             } catch (error) {
                 if (!controller.signal.aborted) { setAgendaReport(null); setReportError(error instanceof Error ? error.message : "Não foi possível carregar os indicadores e horários livres."); }
             } finally { if (!controller.signal.aborted) setLoadingReport(false); }
-        })();
-        return () => controller.abort();
+        })(); }, 0);
+        return () => { window.clearTimeout(timer); controller.abort(); };
     }, [rangeStart, rangeEnd, unitValues, doctorValues, reloadKey]);
 
     useEffect(() => {
-        if (!monthView || !metricsOpen) return;
+        if (!metricsOpen) return;
         const controller = new AbortController();
-        const params = new URLSearchParams({ start: monthStart, end: monthEnd });
+        const params = new URLSearchParams({ start: metricsStart, end: metricsEnd });
         unitValues.forEach(id => params.append("unit_ids", id));
         doctorValues.forEach(id => params.append("doctor_ids", id));
-        setLoadingMonthlyMetrics(true);
-        setMonthlyMetricsError(null);
+        setLoadingFullMetrics(true);
+        setFullMetricsError(null);
         void (async () => {
             try {
                 const response = await fetch(`/api/scheduling/reports?${params}`, { cache: "no-store", signal: controller.signal });
                 const json = await response.json();
-                if (!response.ok) throw new Error(json.error ?? "Não foi possível carregar as métricas do mês.");
-                if (!controller.signal.aborted) setMonthlyMetricsReport(json.report);
+                if (!response.ok) throw new Error(json.error ?? "Não foi possível carregar as métricas da agenda.");
+                if (!controller.signal.aborted) setFullMetricsReport(json.report);
             } catch (error) {
                 if (!controller.signal.aborted) {
-                    setMonthlyMetricsReport(null);
-                    setMonthlyMetricsError(error instanceof Error ? error.message : "Não foi possível carregar as métricas do mês.");
+                    setFullMetricsReport(null);
+                    setFullMetricsError(error instanceof Error ? error.message : "Não foi possível carregar as métricas da agenda.");
                 }
             } finally {
-                if (!controller.signal.aborted) setLoadingMonthlyMetrics(false);
+                if (!controller.signal.aborted) setLoadingFullMetrics(false);
             }
         })();
         return () => controller.abort();
-    }, [monthView, metricsOpen, monthStart, monthEnd, unitValues, doctorValues, reloadKey]);
+    }, [metricsOpen, metricsStart, metricsEnd, unitValues, doctorValues, reloadKey]);
 
     useEffect(() => {
         if (!freeOnly) return;
@@ -465,9 +504,9 @@ export default function AppointmentsPage() {
     }
 
     async function updateAppointment(
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
         payload: Record<string, unknown>,
-        optimisticPatch?: Partial<CalendarAppointment>,
+        optimisticPatch?: Partial<CalendarAppointmentSummary>,
     ) {
         const previous = appointment;
 
@@ -502,6 +541,7 @@ export default function AppointmentsPage() {
             setAppointments((current) =>
                 current.map((item) => (item.id === saved.id ? saved : item)),
             );
+            setAppointmentDetail(current => current?.id === saved.id ? { id: saved.id, appointment: saved, error: null } : current);
             setReloadKey(current => current + 1);
             return saved;
         } catch (updateError) {
@@ -517,7 +557,7 @@ export default function AppointmentsPage() {
     }
 
     async function handleMoveAppointment(
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
         startsAt: string,
         endsAt: string,
     ) {
@@ -537,7 +577,7 @@ export default function AppointmentsPage() {
     }
 
     async function handleResizeAppointment(
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
         endsAt: string,
     ) {
         try {
@@ -571,7 +611,7 @@ export default function AppointmentsPage() {
         setSelectedAppointmentId(saved.id);
     }
 
-    async function handleDeleteAppointment(appointment: CalendarAppointment) {
+    async function handleDeleteAppointment(appointment: CalendarAppointmentSummary) {
         const previous = appointments;
         setAppointments((current) =>
             current.filter((item) => item.id !== appointment.id),
@@ -722,7 +762,7 @@ export default function AppointmentsPage() {
         title: "Agendamentos",
         filters: { visualizacao: monthView ? "mes" : "semana", semana_inicio: rangeStart, semana_fim: formatLocalDateKey(weekDays[weekDays.length - 1]), limite_exclusivo_da_consulta: rangeEnd, unidades: unitValues, medicos: doctorValues, status: statusValues, formatos: formatValues, busca: search, horarios_livres: freeOnly, atendimento_ra: raFilterValues.includes("enabled"), carregando: loadingCalendar || loadingReport || metricsLoading },
         sections: [
-            { id: "agenda-semana", title: "Agenda semanal", data: { total: appointments.length, agendamentos: appointments, notas: visibleNotes } },
+            { id: "agenda-semana", title: "Agenda semanal", data: { total: appointments.length, agendamentos: appointments, notas: visibleNotes, detalhe: "Resumo de calendário; os dados pessoais completos são carregados ao selecionar um agendamento." } },
             { id: "agenda-selecionado", title: "Agendamento selecionado", data: selectedAppointment },
             { id: "agenda-metricas-estado", title: "Estado dos indicadores da agenda", data: { carregando: metricsLoading, erro: metricsError } },
             { id: "agenda-metricas", title: "Indicadores de agenda", data: metricsReport && !metricsLoading && !metricsError && metricsReport.start === (monthView ? monthStart : rangeStart) && metricsReport.end === (monthView ? monthEnd : rangeEnd) ? {
@@ -795,7 +835,7 @@ export default function AppointmentsPage() {
                         >
                             <RefreshCw
                                 size={17}
-                                className={loadingCalendar ? "animate-spin" : ""}
+                                className={refreshingCalendar ? "animate-spin" : ""}
                             />
                         </button>
                     </div>
@@ -875,7 +915,7 @@ export default function AppointmentsPage() {
                     selectedAppointmentId={selectedAppointmentId}
                     loading={freeOnly ? loadingReport : loadingCalendar}
                     onSelectAppointment={(appointment) =>
-                        setSelectedAppointmentId(appointment.id)
+                        selectAppointment(appointment.id)
                     }
                     onMoveAppointment={handleMoveAppointment}
                     onResizeAppointment={handleResizeAppointment}
@@ -942,9 +982,11 @@ export default function AppointmentsPage() {
 
             <AppointmentDetailsPanel
                 appointment={selectedAppointment}
+                loading={detailLoading}
+                loadError={detailError}
                 units={units}
                 doctors={doctors}
-                onClose={() => setSelectedAppointmentId(null)}
+                onClose={() => selectAppointment(null)}
                 onSave={handleSaveAppointment}
                 onDelete={handleDeleteAppointment}
             />

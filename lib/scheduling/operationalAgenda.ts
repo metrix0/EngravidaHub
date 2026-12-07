@@ -51,12 +51,12 @@ function sum(rows: AgendaCounts[]) {
     return result;
 }
 
-export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; appointments: OperationalAppointment[]; start: string; end: string; reportDate?: string; now?: number; includeHistory?: boolean; reportAvailability?: boolean; raRules?: RaRules; raFirstEvaluationCounts?: Record<string, number>; blockedEvaluationRanges?: FirstEvaluationBlocks; firstEvaluationOpenings?: FirstEvaluationOpenings }) {
+export function buildOperationalAgenda(input: { agendas: OperationalAgenda[]; appointments: OperationalAppointment[]; start: string; end: string; reportDate?: string; now?: number; includeHistory?: boolean; calendarOnly?: boolean; reportAvailability?: boolean; raRules?: RaRules; raFirstEvaluationCounts?: Record<string, number>; blockedEvaluationRanges?: FirstEvaluationBlocks; firstEvaluationOpenings?: FirstEvaluationOpenings }) {
     const now = input.now ?? Date.now(), reportDate = input.reportDate ?? agendaDate(now);
     const reportNow = input.reportAvailability ? epoch(reportDate) : reportDate === agendaDate(now) ? now : epoch(reportDate);
-    const historyStart = [input.includeHistory === false ? agendaMonthStart(input.start) : agendaMonthStart(input.start, -6), agendaWeekStart(reportDate)].sort()[0];
+    const historyStart = input.calendarOnly ? input.start : [input.includeHistory === false ? agendaMonthStart(input.start) : agendaMonthStart(input.start, -6), agendaWeekStart(reportDate)].sort()[0];
     const horizonEnd = agendaMonthStart(reportDate, 2);
-    const last = [input.end, horizonEnd, agendaMonthStart(input.start, 1)].sort().at(-1)!;
+    const last = input.calendarOnly ? input.end : [input.end, horizonEnd, agendaMonthStart(input.start, 1)].sort().at(-1)!;
     const groups = new Map<string, OperationalAgenda[]>();
     input.agendas.forEach(source => { const agenda = { ...source, unit_name: normalizeAgendaText(source.unit_name), doctor_name: normalizeAgendaText(source.doctor_name), timezone: input.reportAvailability && source.unit_name.trim().toLowerCase() === "manaus" ? "America/Manaus" : source.timezone }; const key = `${agenda.unit_id}:${agenda.doctor_id}`; groups.set(key, [...(groups.get(key) ?? []), agenda]); });
     const daily: Array<AgendaCounts & { date: string; unitId: string; unitName: string; doctorId: string; doctorName: string }> = [];

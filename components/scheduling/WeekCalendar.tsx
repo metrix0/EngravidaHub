@@ -21,7 +21,7 @@ import { formatDoctorName } from "@/lib/scheduling/formatDoctorName";
 import { AGENDA_NOTE_COLOR, percent } from "./AgendaIndicators";
 import type {
     AppointmentDayNote,
-    CalendarAppointment,
+    CalendarAppointmentSummary,
     SchedulingDoctorOption,
     SchedulingUnitOption,
 } from "@/types/scheduling";
@@ -36,7 +36,7 @@ type Props = {
     monthView?: boolean;
     month?: number;
     weekDays: Date[];
-    appointments: CalendarAppointment[];
+    appointments: CalendarAppointmentSummary[];
     notes: AppointmentDayNote[];
     blocks?: AgendaBlock[];
     freeSlots?: AgendaFreeSlot[];
@@ -49,17 +49,17 @@ type Props = {
     onPrefetchRecovery?: (vacancyId: number) => void;
     selectedAppointmentId: string | null;
     loading: boolean;
-    onSelectAppointment: (appointment: CalendarAppointment) => void;
+    onSelectAppointment: (appointment: CalendarAppointmentSummary) => void;
     onMoveAppointment: (
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
         startsAt: string,
         endsAt: string,
     ) => Promise<void>;
     onResizeAppointment: (
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
         endsAt: string,
     ) => Promise<void>;
-    onDeleteAppointment: (appointment: CalendarAppointment) => Promise<void>;
+    onDeleteAppointment: (appointment: CalendarAppointmentSummary) => Promise<void>;
     onAddNote: (dateKey: string) => Promise<void>;
     onEditNote: (note: AppointmentDayNote) => Promise<void>;
     onDeleteNote: (note: AppointmentDayNote) => Promise<void>;
@@ -75,7 +75,7 @@ type Confirm = {
 
 export default function WeekCalendar(props: Props) {
     const [resize, setResize] = useState<{ id: string; end: string } | null>(null);
-    const [expandedGroup, setExpandedGroup] = useState<CalendarAppointment[] | null>(null);
+    const [expandedGroup, setExpandedGroup] = useState<CalendarAppointmentSummary[] | null>(null);
     const [expandedFreeSlots, setExpandedFreeSlots] = useState<AgendaFreeSlot[] | null>(null);
     const [expandedNoteIds, setExpandedNoteIds] = useState<string[]>([]);
     const expandedNotes = props.notes.filter(note => expandedNoteIds.includes(note.id));
@@ -115,7 +115,7 @@ export default function WeekCalendar(props: Props) {
     function groupDayNotes(notes: AppointmentDayNote[]) {
         const groups = new Map<string, AppointmentDayNote[]>();
         for (const note of notes) {
-            const key = (note.blocks_first_evaluation || note.opens_first_evaluation) ? dayNoteBlockLabel(note) : `note:${note.id}`;
+            const key = note.opens_first_evaluation ? "evaluation:open" : note.blocks_first_evaluation ? "evaluation:blocked" : `note:${note.id}`;
             const group = groups.get(key);
             if (group) group.push(note);
             else groups.set(key, [note]);
@@ -126,7 +126,10 @@ export default function WeekCalendar(props: Props) {
     function dayNoteGroupLabel(group: AppointmentDayNote[], regularLabel: string) {
         const note = group[0];
         if (!note.blocks_first_evaluation && !note.opens_first_evaluation) return regularLabel;
-        const label = dayNoteBlockLabel(note);
+        const firstLabel = dayNoteBlockLabel(note);
+        const label = group.every(item => dayNoteBlockLabel(item) === firstLabel)
+            ? firstLabel
+            : note.opens_first_evaluation ? "1ª avaliação aberta" : "1ª avaliação bloqueada";
         return group.length > 1 ? `${group.length} × ${label}` : label;
     }
 
@@ -142,6 +145,27 @@ export default function WeekCalendar(props: Props) {
         else setExpandedNoteIds(group.map(note => note.id));
     }
 
+    function renderEvaluationNoteGroup(group: AppointmentDayNote[], allowDelete = false) {
+        const note = group[0];
+        const canDelete = allowDelete && group.length === 1;
+        return (
+            <div key={note.id} className="group/note relative w-full min-w-0 [&>span]:w-full [&>span>span]:w-full">
+                <InfoTooltip portal text={dayNoteGroupDetails(group)}>
+                    <button type="button" onClick={() => openDayNoteGroup(group)} className={`block w-full truncate rounded px-1.5 py-1 text-left text-xs ${note.opens_first_evaluation ? "bg-green-soft text-green" : "bg-amber-50 text-amber-700"} ${canDelete ? "pr-6" : ""}`}>
+                        {dayNoteGroupLabel(group, note.text)}
+                    </button>
+                </InfoTooltip>
+                {canDelete && <button
+                    type="button"
+                    onClick={() => void props.onDeleteNote(note)}
+                    className="absolute right-1 top-1/2 flex h-4 w-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-slate-900 opacity-0 hover:bg-black/15 group-hover/note:opacity-100"
+                >
+                    <X size={11} />
+                </button>}
+            </div>
+        );
+    }
+
     const freeSlotsByDay = useMemo(() => {
         const grouped = new Map<string, AgendaFreeSlot[]>();
         (props.freeSlots ?? []).forEach(slot => grouped.set(slot.date, [...(grouped.get(slot.date) ?? []), slot]));
@@ -152,7 +176,7 @@ export default function WeekCalendar(props: Props) {
     }, [props.freeSlots, loads]);
 
     const appointmentsByDay = useMemo(() => {
-        const grouped = new Map<string, CalendarAppointment[]>();
+        const grouped = new Map<string, CalendarAppointmentSummary[]>();
 
         props.appointments.forEach((appointment) => {
             const dayKey = dateKeyIso(appointment.starts_at);
@@ -240,7 +264,7 @@ export default function WeekCalendar(props: Props) {
 
     function beginResize(
         event: PointerEvent<HTMLButtonElement>,
-        appointment: CalendarAppointment,
+        appointment: CalendarAppointmentSummary,
     ) {
         event.preventDefault();
         event.stopPropagation();
@@ -438,15 +462,7 @@ export default function WeekCalendar(props: Props) {
                                                 month: "2-digit",
                                             }).format(day)}
                                         </div>
-                                        {freeOnly ? (notesByDay.get(dayKey) ?? []).map(note => (
-                                            <div key={note.id} className="[&>span]:max-w-full [&>span>span]:max-w-full">
-                                                <InfoTooltip portal text={dayNoteDetails(note)}>
-                                                    <button type="button" onClick={() => void props.onEditNote(note)} className={`mx-auto mt-1 block max-w-full truncate rounded px-1.5 py-1 text-xs ${note.opens_first_evaluation ? "bg-green-soft text-green" : "bg-amber-50 text-amber-700"}`}>
-                                                        {dayNoteBlockLabel(note)}
-                                                    </button>
-                                                </InfoTooltip>
-                                            </div>
-                                        )) : null}
+                                        {freeOnly ? <div className="mt-1 space-y-1">{groupDayNotes(notesByDay.get(dayKey) ?? []).map(group => renderEvaluationNoteGroup(group))}</div> : null}
                                     </div>
                                 );
                             })}
@@ -476,6 +492,7 @@ export default function WeekCalendar(props: Props) {
                                             </div>
                                             {groupDayNotes(notesByDay.get(dayKey) ?? []).map(group => {
                                                 const note = group[0];
+                                                if (note.blocks_first_evaluation || note.opens_first_evaluation) return renderEvaluationNoteGroup(group, true);
                                                 return (
                                                     <div
                                                         key={note.id}
@@ -1270,7 +1287,7 @@ function groupFreeSlotStarts(slots: AgendaFreeSlot[]) {
     return [...groups.values()].sort((a, b) => a.startMinutes - b.startMinutes);
 }
 
-function appointmentColor(appointment: CalendarAppointment) {
+function appointmentColor(appointment: CalendarAppointmentSummary) {
     return appointment.status === "cancelled" ? AGENDA_COLORS.cancelled : AGENDA_COLORS[appointment.booking_team ?? "unknown"];
 }
 
@@ -1278,13 +1295,13 @@ type AppointmentGroup = {
     id: string;
     startsAt: string;
     endsAt: string;
-    appointments: CalendarAppointment[];
+    appointments: CalendarAppointmentSummary[];
 };
 
-function splitAppointmentGroups(appointments: CalendarAppointment[]) {
+function splitAppointmentGroups(appointments: CalendarAppointmentSummary[]) {
     const groups: AppointmentGroup[] = [];
-    const individual: CalendarAppointment[] = [];
-    let current: CalendarAppointment[] = [];
+    const individual: CalendarAppointmentSummary[] = [];
+    let current: CalendarAppointmentSummary[] = [];
     let activeEnds: number[] = [];
     let currentEnd = -Infinity;
     let maximumConcurrent = 0;

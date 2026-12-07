@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { selectPreferredTunnel, inferTunnelFromAnalysis } from "../lib/analysis/tunnelAttribution";
 import { conversationAnalysisSchema } from "../lib/ai/conversationAnalysisSchema";
 import { aggregatePatternSignals, appendPatternSection, validatePatternSignals } from "../lib/analysis/patternSignals";
 const client = (id: string, text: string) => ({ id, text, sender_type: "client" });
@@ -39,3 +40,19 @@ assert.ok(report.includes("2 conversas distintas: 1 de RA e 1 de Atendimento"));
 assert.throws(() => appendPatternSection(base, ["invented"], aggregates));
 assert.deepEqual(aggregatePatternSignals([{ ...rows[0], pattern_signals: null }]), []);
 console.log("Pattern evidence, deduplication, recurrence and report checks passed.");
+
+const genericSite = "Site - Home | Engravida";
+assert.equal(selectPreferredTunnel(null, "Bio Instagram", genericSite, "Congelamento"), "Congelamento");
+assert.equal(selectPreferredTunnel(null, "Bio Instagram", "Tratamentos", "Congelamento"), "Tratamentos");
+assert.equal(selectPreferredTunnel(null, "Problemas", "Tratamentos", "Congelamento"), "Problemas");
+assert.equal(selectPreferredTunnel(null, "Bio Instagram", genericSite, null), "Bio Instagram");
+assert.equal(selectPreferredTunnel("Bio Instagram", null, null, "Laqueadura"), "Laqueadura");
+assert.equal(selectPreferredTunnel("Congelamento", "Bio Instagram", genericSite, null), "Congelamento");
+assert.equal(selectPreferredTunnel("Congelamento", "Tratamentos", null, "Congelamento"), "Tratamentos");
+assert.equal(selectPreferredTunnel("Entrada Organica", null, null, null), "Entrada Organica");
+assert.equal(selectPreferredTunnel(null, null, null, null), null);
+const genericAttribution = { tunnel: "Bio Instagram", confidence: 1, evidence: [{ message_id: "bio", quote: "Vim pelo link da bio" }] };
+const freezingSignal = { ...signal("egg_freezing", "freeze", "Quero congelar meus óvulos", "treatment_interest"), label: "Congelamento" };
+assert.equal(inferTunnelFromAnalysis({ tunnel_attribution: genericAttribution, pattern_signals: [freezingSignal] })?.tunnel, "Congelamento");
+assert.equal(inferTunnelFromAnalysis({ tunnel_attribution: genericAttribution, pattern_signals: [] })?.tunnel, "Bio Instagram");
+console.log("Tunnel priority regression checks passed.");

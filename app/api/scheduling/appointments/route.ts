@@ -9,8 +9,10 @@ import { resolveSchedulingClient, schedulingClientValues } from "@/lib/inbox/sch
 import { FIRST_EVALUATION_BLOCKED, isFirstEvaluationBlocked } from "@/lib/scheduling/firstEvaluationBlocks";
 import {
     APPOINTMENT_SELECT,
+    CALENDAR_APPOINTMENT_SELECT,
     fetchAppointmentById,
     mapAppointment,
+    mapCalendarAppointment,
     parseBrazilDate,
     validateDoctorForUnit,
 } from "@/lib/scheduling/appointmentServer";
@@ -53,7 +55,8 @@ export async function GET(request: Request) {
         const { searchParams } = new URL(request.url);
         const start = searchParams.get("start"); const end = searchParams.get("end");
         if (!start || !end) return NextResponse.json({ ok: false, error: "start and end are required" }, { status: 400 });
-        let query = supabase.from("appointments").select(APPOINTMENT_SELECT)
+        const calendarOnly = searchParams.get("calendar") === "1";
+        let query = supabase.from("appointments").select(calendarOnly ? CALENDAR_APPOINTMENT_SELECT : APPOINTMENT_SELECT)
             .gte("starts_at", `${start}T00:00:00-03:00`).lt("starts_at", `${end}T00:00:00-03:00`).order("starts_at", { ascending: true });
         const unitIds = searchParams.getAll("unit_ids"); const doctorIds = searchParams.getAll("doctor_ids");
         const statuses = searchParams.getAll("statuses"); const formats = searchParams.getAll("formats");
@@ -64,7 +67,7 @@ export async function GET(request: Request) {
         if (formats.length) query = query.in("format", formats);
         if (search) { const escaped = search.replace(/[,%()]/g, " ").trim(); if (escaped) query = query.or(`patient_name.ilike.%${escaped}%,procedure_name.ilike.%${escaped}%`); }
         const { data, error } = await query; if (error) throw error;
-        return NextResponse.json({ ok: true, appointments: (data ?? []).map(mapAppointment) });
+        return NextResponse.json({ ok: true, appointments: (data ?? []).map(calendarOnly ? mapCalendarAppointment : mapAppointment) });
     } catch (error) { console.error("[appointments:get] failed", error); return errorResponse(error); }
 }
 

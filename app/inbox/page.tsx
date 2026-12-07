@@ -1778,8 +1778,12 @@ function ChatPanel({
                 {failedSends.filter((failure) => failure.composerId === composerId).map((failure) => (
                     <div key={failure.id} role={failure.verify ? "status" : "alert"} className={`mb-2 rounded-xl px-3 py-2 text-xs font-semibold ${failure.verify ? "bg-orange-soft text-orange" : "bg-red-soft text-red"}`}>
                         <p>{failure.error}</p>
-                        {failure.text && <p className="max-h-20 overflow-y-auto whitespace-pre-wrap break-words">{failure.text}</p>}
-                        {failure.attachment && <p className="truncate">{failure.attachment.name}</p>}
+                        {(failure.text || failure.attachment) && (
+                            <div className="mt-1 rounded-lg bg-slate-50 px-2 py-1 font-normal text-slate-600">
+                                {failure.text && <p className="truncate">Rascunho: {failure.text}</p>}
+                                {failure.attachment && <p className="truncate">Anexo: {failure.attachment.name}</p>}
+                            </div>
+                        )}
                         {failure.verify ? (
                             <button type="button" className="mt-1 cursor-pointer underline disabled:opacity-50" disabled={failure.checking} onClick={async () => {
                                 const verify = failure.verify;

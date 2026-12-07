@@ -93,6 +93,55 @@ export function classifyInvoiceTunnel(description: string | null | undefined) {
     return INVOICE_TUNNEL_RULES.find(({ pattern }) => pattern.test(normalized))?.tunnel ?? null;
 }
 
+// Invoice evidence is a fallback for basic acquisition tunnels, not a revenue classification.
+export function classifyInvoiceTunnelUpgrade(description: string | null | undefined) {
+    const normalized = normalizeText(description).replace(/[^a-z0-9]+/g, " ").trim();
+    if (classifyInvoiceDescription(description) === "evaluation" || /\bconsulta\b/.test(normalized)) return null;
+
+    const matches = INVOICE_TUNNEL_RULES.filter(({ tunnel, pattern }) =>
+        tunnel !== "Bio Instagram" && tunnel !== "Site - Home | Engravida" && pattern.test(normalized))
+        .map(({ tunnel }) => tunnel);
+    if (matches.length === 1) {
+        const tunnel = matches[0];
+        return tunnel === "Problemas e Tratamentos" ? "Tratamentos" : tunnel;
+    }
+    // Explicit ROPA or tubal surgery is more specific than a treatment reference.
+    if (matches.length === 2 && matches.includes("Problemas e Tratamentos")) {
+        if (matches.includes("LGBT")) return "LGBT";
+        if (matches.includes("Laqueadura")) return "Laqueadura";
+    }
+    return null;
+}
+
+export type InvoiceTunnelCandidate = {
+    client_id: string | null;
+    source_invoice_id: number;
+    issued_at: string;
+    description: string;
+    nfe_number: number | null;
+};
+
+export function collectInvoiceTunnelUpgrades(rows: InvoiceTunnelCandidate[]) {
+    const byClient = new Map<string, { source_invoice_id: number; issued_at: string; tunnel: string }>();
+    const ambiguous = new Set<string>();
+    for (const row of rows) {
+        if (!row.client_id || !row.nfe_number || row.nfe_number <= 0) continue;
+        const tunnel = classifyInvoiceTunnelUpgrade(row.description);
+        if (!tunnel) continue;
+        const previous = byClient.get(row.client_id);
+        if (previous && previous.tunnel !== tunnel) {
+            ambiguous.add(row.client_id);
+            continue;
+        }
+        if (!previous || row.issued_at > previous.issued_at ||
+            (row.issued_at === previous.issued_at && row.source_invoice_id > previous.source_invoice_id)) {
+            byClient.set(row.client_id, { source_invoice_id: row.source_invoice_id, issued_at: row.issued_at, tunnel });
+        }
+    }
+    return [...byClient].filter(([clientId]) => !ambiguous.has(clientId))
+        .map(([, { source_invoice_id, tunnel }]) => ({ source_invoice_id, tunnel }));
+}
+
 function normalizeText(value: string | null | undefined) {
     return (value ?? "")
         .normalize("NFD")

@@ -26,6 +26,7 @@ import {
     type DropdownSelectOption,
 } from "@/components/ui/DropdownSelect";
 import { Modal } from "@/components/ui/Modal";
+import Skeleton from "@/components/ui/Skeleton";
 import {
     getSchedulingProcedureOptions,
     SCHEDULING_DURATION_OPTIONS,
@@ -44,6 +45,8 @@ import type {
 
 type AppointmentDetailsPanelProps = {
     appointment: CalendarAppointment | null;
+    loading?: boolean;
+    loadError?: string | null;
     units: SchedulingUnitOption[];
     doctors: SchedulingDoctorOption[];
     onClose: () => void;
@@ -95,6 +98,8 @@ const EMPTY_ADDRESS: SchedulingAddressFields = {
 
 export default function AppointmentDetailsPanel({
     appointment,
+    loading = false,
+    loadError = null,
     units,
     doctors,
     onClose,
@@ -309,11 +314,13 @@ export default function AppointmentDetailsPanel({
     if (!appointment || !form) {
         return (
             <DetailsSidePanel
-                open={false}
+                open={loading || Boolean(loadError) || Boolean(appointment)}
                 title="Detalhes do agendamento"
                 onClose={onClose}
             >
-                <div />
+                {loadError ? <p role="alert" className="p-4 text-sm text-red">{loadError}</p> : (loading || appointment) ? (
+                    <div className="space-y-4 p-6"><Skeleton className="h-12 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-40 w-full" /></div>
+                ) : <div />}
             </DetailsSidePanel>
         );
     }

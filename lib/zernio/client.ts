@@ -17,6 +17,7 @@ export const ZERNIO_INBOX_WEBHOOK_EVENTS = [
     "message.received",
     "message.sent",
     "message.edited",
+    "referral.received",
 ] as const;
 
 export type ZernioProfile = {
@@ -146,12 +147,12 @@ export async function syncZernioInboxEditSubscription(webhookUrl: string) {
 
     const events = existing.events ?? [];
     const secret = getZernioWebhookSigningKey();
-    if (!events.includes("message.edited") || existing.secret !== secret) {
+    if (ZERNIO_INBOX_WEBHOOK_EVENTS.some(event => !events.includes(event)) || existing.secret !== secret) {
         await zernioRequest("/webhooks/settings", {
             method: "PUT",
             body: JSON.stringify({
                 webhookId: existing._id,
-                events: [...new Set([...events, "message.edited"])],
+                events: [...new Set([...events, ...ZERNIO_INBOX_WEBHOOK_EVENTS])],
                 secret,
             }),
         });
@@ -413,14 +414,15 @@ export async function getZernioAd(adId: string, request: ZernioAdRead = zernioRe
     }
 
     const response = await request<Record<string, unknown>>(
-        `/ads?platformAdId=${encodeURIComponent(normalizedAdId)}&limit=1`,
+        `/ads?source=all&view=full&platformAdId=${encodeURIComponent(normalizedAdId)}&limit=1`,
     );
     const candidates = Array.isArray(response.ads)
         ? response.ads
         : Array.isArray(response.data)
           ? response.data
           : [];
-    const ad = sanitizeZernioAd(candidates[0]);
+    const ad = candidates.map(sanitizeZernioAd).find(candidate =>
+        candidate?.platform_ad_id === normalizedAdId || candidate?.id === normalizedAdId);
 
     if (!ad) {
         throw new ZernioApiError("Ad not found", { status: 404 });

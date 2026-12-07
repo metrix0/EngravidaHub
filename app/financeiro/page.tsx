@@ -65,6 +65,7 @@ import {
 import { useDashboardDateFilter } from "@/components/dashboard/DashboardHeader";
 import { INVOICE_TUNNEL_RULES } from "@/lib/invoices/categories";
 import DashboardWidget from "@/components/personal-dashboard/DashboardWidget";
+import BookingRevenueCards from "@/components/dashboard/BookingRevenueCards";
 import {
     StatusCard as SharedStatusCard,
     TwelveMonthRevenueCard as SharedTwelveMonthRevenueCard,
@@ -349,7 +350,7 @@ export default function FinancialDashboardPage() {
                             <TicketAverageCard data={data} />
                         </section>
 
-                        <AdsSection data={data} />
+                        <AdsSection data={data} queryKey={dashboardQueryKey} />
                     </div>
                 )}
             </section>
@@ -462,10 +463,11 @@ function TicketAverageCard({ data }: { data: FinancialDashboardData }) {
     );
 }
 
-function AdsSection({ data }: { data: FinancialDashboardData }) {
+function AdsSection({ data, queryKey }: { data: FinancialDashboardData; queryKey: string }) {
     const ads = data.ads;
     const tunnelInvestmentCard = (
         <div className="mb-5">
+            <BookingRevenueCards key={queryKey} queryKey={queryKey} />
             <TunnelInvestmentCard rows={ads.by_tunnel ?? null} />
         </div>
     );

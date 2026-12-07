@@ -1,7 +1,7 @@
 // lib/scheduling/appointmentServer.ts
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { CalendarAppointment } from "@/types/scheduling";
+import type { CalendarAppointment, CalendarAppointmentSummary } from "@/types/scheduling";
 
 export const APPOINTMENT_SELECT = `
     id,
@@ -70,6 +70,27 @@ export const APPOINTMENT_SELECT = `
         phone
     )
 `;
+
+export const CALENDAR_APPOINTMENT_SELECT = `
+    id, source, source_external_id, booking_team, client_id, thread_id,
+    unit_id, doctor_id, starts_at, ends_at, status, format, procedure_name,
+    patient_name, created_at, updated_at,
+    unit:units!appointments_unit_id_fkey(id,name),
+    doctor:doctors!appointments_doctor_id_fkey(id,name)
+`;
+
+// Calendar rows intentionally omit contact and edit-only fields.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function mapCalendarAppointment(row: any): CalendarAppointmentSummary {
+    return {
+        id: row.id, source: row.source ?? "hub", source_external_id: row.source_external_id ?? null,
+        booking_team: row.booking_team ?? null, client_id: row.client_id ?? null, thread_id: row.thread_id ?? null,
+        unit_id: row.unit_id, doctor_id: row.doctor_id, starts_at: row.starts_at, ends_at: row.ends_at,
+        status: row.status, format: row.format ?? "congelamento", procedure_name: row.procedure_name,
+        patient_name: row.patient_name, created_at: row.created_at, updated_at: row.updated_at,
+        unit: relationOne(row.unit), doctor: relationOne(row.doctor),
+    };
+}
 
 export async function validateDoctorForUnit(
     supabase: SupabaseClient,
