@@ -632,6 +632,7 @@ async function createAppointment(session: SchedulingSessionRow) {
         patient_name: session.patient_name,
         patient_phone: session.phone,
         notes: "Agendamento criado pelo chatbot Engravida.",
+        chatbot_created: true,
         created_by: null,
         created_by_attendant_id: null,
     });

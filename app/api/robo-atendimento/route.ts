@@ -6,7 +6,6 @@ import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 
 export const dynamic = "force-dynamic";
 const PAGE_SIZE = 25;
-const APPOINTMENT_NOTE = "Agendamento criado pelo chatbot Engravida.";
 const paramsSchema = z.object({
     days: z.enum(["7", "30"]).default("30"),
     page: z.coerce.number().int().min(1).max(100000).default(1),
@@ -49,7 +48,7 @@ export async function GET(request: NextRequest) {
         conversations.select("id", { count: "exact", head: true }).gte("updated_at", since).eq("status", "handoff"),
         conversations.select("id", { count: "exact", head: true }).gte("updated_at", since).eq("status", "ended"),
         appointments.select("id,patient_name,patient_phone,starts_at,status,created_at,units(name),doctors(name)", { count: "exact" })
-            .eq("source", "hub").eq("notes", APPOINTMENT_NOTE).gte("created_at", since)
+            .eq("chatbot_created", true).gte("created_at", since)
             .order("created_at", { ascending: false }).order("id")
             .range((appointmentPage - 1) * PAGE_SIZE, appointmentPage * PAGE_SIZE - 1),
     ]);
