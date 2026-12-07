@@ -22,6 +22,30 @@ vm.runInNewContext(source, {
   console: { log() {} }, Date, Intl,
 }, { filename: 'lib/invoices/getBigqueryInvoices.ts' });
 
+const categoryExports = {};
+vm.runInNewContext(ts.transpileModule(
+  fs.readFileSync(path.resolve(__dirname, '../lib/invoices/categories.ts'), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } },
+).outputText, { exports: categoryExports });
+const { classifyInvoiceTunnelUpgrade, collectInvoiceTunnelUpgrades, classifyInvoiceTunnel } = categoryExports;
+assert.equal(classifyInvoiceTunnelUpgrade('Ciclo para congelamento de óvulos'), 'Congelamento');
+assert.equal(classifyInvoiceTunnelUpgrade('Parte 2 - Fertilizacao in vitro'), 'Tratamentos');
+assert.equal(classifyInvoiceTunnelUpgrade('FIV - Método ROPA'), 'LGBT');
+assert.equal(classifyInvoiceTunnelUpgrade('Reversão de laqueadura'), 'Laqueadura');
+assert.equal(classifyInvoiceTunnelUpgrade('Anuidade de Congelamento de Ovulos'), 'Congelamento');
+assert.equal(classifyInvoiceTunnelUpgrade('Transferencia de embrioes descongelados (TED)'), 'Tratamentos');
+for (const description of ['Consulta FIV', '1a. Avaliação de Reprodução Humana', 'Espermograma', 'Taxa de transporte', 'Bio Instagram', 'Site - Home | Engravida', 'FIV - Ciclo para congelamento de embrioes']) {
+  assert.equal(classifyInvoiceTunnelUpgrade(description), null, description);
+}
+assert.equal(classifyInvoiceTunnel('FIV - Ciclo para congelamento de embrioes'), 'Congelamento', 'revenue rules unchanged');
+const note = (id, client, description, nfe = id) => ({ source_invoice_id: id, client_id: client, description, nfe_number: nfe, issued_at: '2026-12-07T12:00:00Z' });
+const upgrades = collectInvoiceTunnelUpgrades([
+  note(1, 'a', 'FIV'), note(2, 'a', 'FIV'), note(3, 'b', 'FIV'), note(4, 'b', 'Congelamento de ovulos'),
+  note(5, null, 'FIV'), note(6, 'c', 'FIV', null), note(7, 'd', 'Consulta'),
+]);
+assert.equal(JSON.stringify(upgrades), JSON.stringify([{ source_invoice_id: 2, tunnel: 'Tratamentos' }]));
+console.log('Invoice tunnel classification and candidate regression checks passed.');
+
 const cases = [
   [53671, '2026-09-14', 250, 5883, 5884],
   [53921, '2026-09-17', 2500, 674, 675],

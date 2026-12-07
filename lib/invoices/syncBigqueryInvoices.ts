@@ -1,7 +1,8 @@
 // lib/invoices/syncBigqueryInvoices.ts
 import { supabase } from "@/lib";
 import { normalizePhoneIdentity } from "@/lib/clients/phoneIdentity";
-import { classifyInvoiceDescription } from "@/lib/invoices/categories";
+import { classifyInvoiceDescription, collectInvoiceTunnelUpgrades } from "@/lib/invoices/categories";
+import { invoiceStatusIsAuthorized } from "@/lib/funnel/fullJourney";
 import {
     getBigqueryInvoices,
     type BigqueryInvoice,
@@ -96,8 +97,20 @@ export async function syncBigqueryInvoices({
         upserted += batch.length;
     }
 
+    let invoiceTunnelsUpdated = 0;
+    let clientTunnelsUpdated = 0;
+    const tunnelUpgrades = collectInvoiceTunnelUpgrades(rows.filter(row => invoiceStatusIsAuthorized(row.status)));
+    for (const batch of chunk(tunnelUpgrades, 100)) {
+        const { data, error } = await supabase.rpc("upgrade_basic_tunnels_from_invoices", { p_items: batch });
+        if (error) throw error;
+        invoiceTunnelsUpdated += data?.[0]?.conversations_updated ?? 0;
+        clientTunnelsUpdated += data?.[0]?.clients_updated ?? 0;
+    }
+
     const result = {
         ok: true,
+        conversation_tunnels_upgraded: invoiceTunnelsUpdated,
+        client_tunnels_upgraded: clientTunnelsUpdated,
         fetched: invoices.length,
         upserted,
         linked_clients: linkedClients,
