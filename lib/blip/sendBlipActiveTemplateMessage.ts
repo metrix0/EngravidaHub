@@ -92,19 +92,7 @@ export async function sendBlipActiveTemplateMessage({
 }): Promise<SentBlipActiveTemplateMessage> {
     const config = getActiveRouterConfig();
     const normalizedPhone = normalizeBrazilianPhone(recipientNumber);
-    const discoveredTemplate = await discoverApprovedTemplate({
-        config,
-        candidates: uniqueStrings([
-            template.blip_template_name.trim(),
-            template.id.trim(),
-        ]),
-    });
-
-    validateExactParameters({
-        expectedKeys: discoveredTemplate.parameterKeys,
-        messageParams,
-        templateName: discoveredTemplate.name,
-    });
+    const discoveredTemplate = await resolveApprovedTemplate({ config, template, messageParams });
 
     const orderedParams = Object.fromEntries(
         discoveredTemplate.parameterKeys.map((key) => [
@@ -167,6 +155,41 @@ export async function sendBlipActiveTemplateMessage({
         response_status: response.status,
         response_body: response.text || null,
     };
+}
+
+export async function assertBlipActiveTemplateReady({
+    template,
+    messageParams,
+}: {
+    template: ActiveMessageTemplate;
+    messageParams: Record<string, string>;
+}): Promise<void> {
+    await resolveApprovedTemplate({ config: getActiveRouterConfig(), template, messageParams });
+}
+
+async function resolveApprovedTemplate({
+    config,
+    template,
+    messageParams,
+}: {
+    config: ActiveRouterConfig;
+    template: ActiveMessageTemplate;
+    messageParams: Record<string, string>;
+}) {
+    const discoveredTemplate = await discoverApprovedTemplate({
+        config,
+        candidates: uniqueStrings([
+            template.blip_template_name.trim(),
+            template.id.trim(),
+        ]),
+    });
+
+    validateExactParameters({
+        expectedKeys: discoveredTemplate.parameterKeys,
+        messageParams,
+        templateName: discoveredTemplate.name,
+    });
+    return discoveredTemplate;
 }
 
 async function discoverApprovedTemplate({
