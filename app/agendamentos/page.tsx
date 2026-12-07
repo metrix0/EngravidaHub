@@ -111,7 +111,8 @@ export default function AppointmentsPage() {
     const [loadingOptions, setLoadingOptions] = useState(true);
     const [loadingCalendar, setLoadingCalendar] = useState(true);
     const [refreshingCalendar, setRefreshingCalendar] = useState(false);
-    const loadedCalendarQuery = useRef<string | null>(null);
+    const [loadedCalendarScope, setLoadedCalendarScope] = useState<{ query: string; revision: number } | null>(null);
+    const [loadingNotes, setLoadingNotes] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [reloadKey, setReloadKey] = useState(0);
 
@@ -146,12 +147,23 @@ export default function AppointmentsPage() {
         );
     }, [doctors, unitValues]);
 
+    const calendarParams = new URLSearchParams({ start: rangeStart, end: rangeEnd, calendar: "1" });
+    unitValues.forEach(value => calendarParams.append("unit_ids", value));
+    doctorValues.forEach(value => calendarParams.append("doctor_ids", value));
+    statusValues.forEach(value => calendarParams.append("statuses", value));
+    formatValues.forEach(value => calendarParams.append("formats", value));
+    if (debouncedSearch.trim()) calendarParams.set("search", debouncedSearch.trim());
+    const calendarQuery = calendarParams.toString();
+    const calendarScopeMatches = loadedCalendarScope?.query === calendarQuery;
+    const calendarDataCurrent = calendarScopeMatches && loadedCalendarScope?.revision === reloadKey;
+
+
     const selectedSummary = useMemo(
         () =>
-            appointments.find(
+            (calendarScopeMatches ? appointments : []).find(
                 (appointment) => appointment.id === selectedAppointmentId,
             ) ?? null,
-        [appointments, selectedAppointmentId],
+        [appointments, selectedAppointmentId, calendarScopeMatches],
     );
     const selectedAppointment = selectedSummary && appointmentDetail?.id === selectedAppointmentId ? appointmentDetail.appointment : null;
     const detailLoading = Boolean(selectedSummary && appointmentDetail?.id !== selectedAppointmentId);
@@ -277,82 +289,55 @@ export default function AppointmentsPage() {
         };
     }, []);
 
-    const loadCalendar = useCallback(async (signal?: AbortSignal) => {
-        setRefreshingCalendar(true);
-        setError(null);
-
-        try {
-            const params = new URLSearchParams({
-                start: rangeStart,
-                end: rangeEnd,
-                calendar: "1",
-            });
-
-            for (const value of unitValues) params.append("unit_ids", value);
-            for (const value of doctorValues) params.append("doctor_ids", value);
-            for (const value of statusValues) params.append("statuses", value);
-            for (const value of formatValues) params.append("formats", value);
-            if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
-
-            const queryKey = params.toString();
-            setLoadingCalendar(loadedCalendarQuery.current !== queryKey);
-            const [appointmentsResponse, notesResponse] = await Promise.all([
-                fetch(`/api/scheduling/appointments?${params.toString()}`, {
-                    cache: "no-store",
-                    signal,
-                }),
-                fetch(
-                    `/api/scheduling/day-notes?start=${rangeStart}&end=${rangeEnd}`,
-                    { cache: "no-store", signal },
-                ),
-            ]);
-
-            const [appointmentsJson, notesJson] = await Promise.all([
-                appointmentsResponse.json(),
-                notesResponse.json(),
-            ]);
-
-            if (!appointmentsResponse.ok) {
-                throw new Error(
-                    appointmentsJson?.error ??
-                        "Não foi possível carregar os agendamentos.",
-                );
+    useEffect(() => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => {
+            if (freeOnly || (loadedCalendarScope?.query === calendarQuery && loadedCalendarScope.revision === reloadKey)) {
+                setLoadingCalendar(false);
+                setRefreshingCalendar(false);
+                return;
             }
-            if (!notesResponse.ok) {
-                throw new Error(
-                    notesJson?.error ?? "Não foi possível carregar as notas.",
-                );
-            }
-
-            if (signal?.aborted) return;
-            loadedCalendarQuery.current = queryKey;
-            setAppointments(appointmentsJson.appointments ?? []);
-            setNotes(notesJson.notes ?? []);
-        } catch (loadError) {
-            if (signal?.aborted) return;
-            setError(
-                loadError instanceof Error
-                    ? loadError.message
-                    : "Não foi possível carregar o calendário.",
-            );
-        } finally {
-            if (!signal?.aborted) { setLoadingCalendar(false); setRefreshingCalendar(false); }
-        }
-    }, [
-        rangeStart,
-        rangeEnd,
-        unitValues,
-        doctorValues,
-        statusValues,
-        formatValues,
-        debouncedSearch,
-    ]);
+            setLoadingCalendar(loadedCalendarScope?.query !== calendarQuery);
+            setRefreshingCalendar(true);
+            setError(null);
+            void (async () => {
+                try {
+                    const response = await fetch(`/api/scheduling/appointments?${calendarQuery}`, { cache: "no-store", signal: controller.signal });
+                    const json = await response.json();
+                    if (!response.ok) throw new Error(json.error ?? "Não foi possível carregar os agendamentos.");
+                    if (controller.signal.aborted) return;
+                    setLoadedCalendarScope({ query: calendarQuery, revision: reloadKey });
+                    setAppointments(json.appointments ?? []);
+                } catch (loadError) {
+                    if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Não foi possível carregar os agendamentos.");
+                } finally {
+                    if (!controller.signal.aborted) { setLoadingCalendar(false); setRefreshingCalendar(false); }
+                }
+            })();
+        }, 0);
+        return () => { window.clearTimeout(timer); controller.abort(); };
+    }, [calendarQuery, freeOnly, reloadKey, loadedCalendarScope]);
 
     useEffect(() => {
         const controller = new AbortController();
-        const timer = window.setTimeout(() => void loadCalendar(controller.signal), 0);
+        const timer = window.setTimeout(() => {
+            setLoadingNotes(true);
+            setError(null);
+            void (async () => {
+                try {
+                    const response = await fetch(`/api/scheduling/day-notes?start=${rangeStart}&end=${rangeEnd}`, { cache: "no-store", signal: controller.signal });
+                    const json = await response.json();
+                    if (!response.ok) throw new Error(json.error ?? "Não foi possível carregar as notas.");
+                    if (!controller.signal.aborted) setNotes(json.notes ?? []);
+                } catch (loadError) {
+                    if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : "Não foi possível carregar as notas.");
+                } finally {
+                    if (!controller.signal.aborted) setLoadingNotes(false);
+                }
+            })();
+        }, 0);
         return () => { window.clearTimeout(timer); controller.abort(); };
-    }, [loadCalendar, reloadKey]);
+    }, [rangeStart, rangeEnd, reloadKey]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -446,7 +431,7 @@ export default function AppointmentsPage() {
     }, []);
 
     useEffect(() => {
-        if (!freeOnly || loadingCalendar || loadingReport || !raFreeSlots.length || recoverySelection) return;
+        if (!freeOnly || loadingNotes || loadingReport || !raFreeSlots.length || recoverySelection) return;
         const upcoming = recoveryVacancies
             .filter(vacancy => !vacancy.filled &&
                 (!doctorValues.length || doctorValues.includes(vacancy.doctorId)) &&
@@ -471,7 +456,7 @@ export default function AppointmentsPage() {
             if (idleId !== null) window.cancelIdleCallback(idleId);
             if (timeoutId !== null) window.clearTimeout(timeoutId);
         };
-    }, [freeOnly, loadingCalendar, loadingReport, agendaReport, recoveryVacancies,
+    }, [freeOnly, loadingNotes, loadingReport, agendaReport, recoveryVacancies,
         doctorValues, recoverySelection, prefetchRecovery, raFreeSlots]);
 
     useEffect(() => {
@@ -760,9 +745,9 @@ export default function AppointmentsPage() {
 
     useAssistantPageContext("agendamentos", () => ({
         title: "Agendamentos",
-        filters: { visualizacao: monthView ? "mes" : "semana", semana_inicio: rangeStart, semana_fim: formatLocalDateKey(weekDays[weekDays.length - 1]), limite_exclusivo_da_consulta: rangeEnd, unidades: unitValues, medicos: doctorValues, status: statusValues, formatos: formatValues, busca: search, horarios_livres: freeOnly, atendimento_ra: raFilterValues.includes("enabled"), carregando: loadingCalendar || loadingReport || metricsLoading },
+        filters: { visualizacao: monthView ? "mes" : "semana", semana_inicio: rangeStart, semana_fim: formatLocalDateKey(weekDays[weekDays.length - 1]), limite_exclusivo_da_consulta: rangeEnd, unidades: unitValues, medicos: doctorValues, status: statusValues, formatos: formatValues, busca: search, horarios_livres: freeOnly, atendimento_ra: raFilterValues.includes("enabled"), carregando: (!freeOnly && loadingCalendar) || loadingNotes || loadingReport || metricsLoading },
         sections: [
-            { id: "agenda-semana", title: "Agenda semanal", data: { total: appointments.length, agendamentos: appointments, notas: visibleNotes, detalhe: "Resumo de calendário; os dados pessoais completos são carregados ao selecionar um agendamento." } },
+            { id: "agenda-semana", title: "Agenda semanal", data: { total: calendarDataCurrent ? appointments.length : null, agendamentos: calendarDataCurrent ? appointments : null, notas: visibleNotes, detalhe: calendarDataCurrent ? "Resumo de calendário; os dados pessoais completos são carregados ao selecionar um agendamento." : "A lista de agendamentos não foi carregada para este período." } },
             { id: "agenda-selecionado", title: "Agendamento selecionado", data: selectedAppointment },
             { id: "agenda-metricas-estado", title: "Estado dos indicadores da agenda", data: { carregando: metricsLoading, erro: metricsError } },
             { id: "agenda-metricas", title: "Indicadores de agenda", data: metricsReport && !metricsLoading && !metricsError && metricsReport.start === (monthView ? monthStart : rangeStart) && metricsReport.end === (monthView ? monthEnd : rangeEnd) ? {
@@ -835,7 +820,7 @@ export default function AppointmentsPage() {
                         >
                             <RefreshCw
                                 size={17}
-                                className={refreshingCalendar ? "animate-spin" : ""}
+                                className={refreshingCalendar || loadingNotes || (freeOnly && loadingReport) ? "animate-spin" : ""}
                             />
                         </button>
                     </div>
@@ -901,7 +886,7 @@ export default function AppointmentsPage() {
                     monthView={monthView}
                     month={weekStart.getMonth()}
                     weekDays={weekDays}
-                    appointments={freeOnly ? [] : appointments}
+                    appointments={freeOnly || !calendarScopeMatches ? [] : appointments}
                     notes={freeOnly ? visibleNotes.filter(note => note.blocks_first_evaluation || note.opens_first_evaluation) : visibleNotes}
                     blocks={freeOnly ? [] : agendaReport?.blocks ?? []}
                     freeSlots={freeOnly ? raFreeSlots : undefined}
@@ -913,7 +898,7 @@ export default function AppointmentsPage() {
                     onPrefetchRecovery={vacancyId => { void prefetchRecovery(vacancyId); }}
                     onSelectFreeSlot={slot => { setInitialSlot(slot); setSchedulingPanelOpen(true); }}
                     selectedAppointmentId={selectedAppointmentId}
-                    loading={freeOnly ? loadingReport : loadingCalendar}
+                    loading={freeOnly ? loadingReport || loadingNotes : loadingCalendar || loadingNotes}
                     onSelectAppointment={(appointment) =>
                         selectAppointment(appointment.id)
                     }

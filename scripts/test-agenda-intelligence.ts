@@ -1,7 +1,7 @@
 // scripts/test-agenda-intelligence.ts
 import assert from "node:assert/strict";
 import { buildAgendaIntelligence, matchesSchedulingPreference, releasedSlotMetrics, type IntelligenceAgenda, type IntelligenceAppointment, type ScheduleHistory } from "../lib/scheduling/agendaIntelligence";
-import { replicatedAgendaCapacity } from "../lib/clinisys/replicatedAvailability";
+import { replicatedAgendaCapacity, zonedDateTimeToEpoch } from "../lib/clinisys/replicatedAvailability";
 import { canAccessPathname, getTabIdForPathname, normalizeAllowedTabs } from "../lib/auth/userAccess";
 import { formatDoctorName } from "../lib/scheduling/formatDoctorName";
 import { AGENDA_REPORT_WIDGETS, agendaReportDashboardUrl } from "../lib/personal-dashboard/agendaReportWidgets";
@@ -18,6 +18,14 @@ assert.equal(canAccessPathname("/inteligencia-agenda", ["agendamentos"]), false)
 assert.equal(canAccessPathname("/inteligencia-agenda", ["inteligencia_agenda"]), true);
 assert.deepEqual(normalizeAllowedTabs(["inteligencia_agenda", "inteligencia_agenda", "invalid"]), ["inteligencia_agenda"]);
 
+// Cached conversions must retain the exact zone and historical DST offset.
+for (const [date, zone, expected] of [
+    ["2026-12-07", "America/Sao_Paulo", "2026-12-07T12:00:00Z"],
+    ["2026-12-07", "America/Manaus", "2026-12-07T13:00:00Z"],
+    ["2018-12-07", "America/Sao_Paulo", "2018-12-07T11:00:00Z"],
+] as const) {
+    for (let repeat = 0; repeat < 3; repeat++) assert.equal(zonedDateTimeToEpoch(date, "09:00", zone), Date.parse(expected));
+}
 const now = Date.parse("2026-10-05T07:00:00-03:00");
 const agenda: IntelligenceAgenda = { unit_id: "unit", unit_name: "Unidade", doctor_id: "doctor", doctor_name: "Médico",
     timezone: "America/Sao_Paulo", slot_duration_minutes: 45, procedures: [], blocks: [], exceptions: [],

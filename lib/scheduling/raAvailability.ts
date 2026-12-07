@@ -25,6 +25,11 @@ export function raQuotaKey(doctorId: string, date: string, startMinutes: number)
     return doctorId + "|" + date + "|" + (startMinutes < 720 ? "morning" : "afternoon");
 }
 
+const raClockFormatters = {
+    "America/Manaus": new Intl.DateTimeFormat("en-GB", { timeZone: "America/Manaus", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+    "America/Sao_Paulo": new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+};
+
 export function filterRaFreeSlots(
     rules: RaRules,
     slots: AgendaFreeSlot[],
@@ -77,7 +82,7 @@ export function filterRaFreeSlots(
 
         const zone = normalizeRaName(unit.name) === "manaus" ? "America/Manaus" : "America/Sao_Paulo";
         const anchor = new Date(first.startsAt);
-        const anchorClock = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(anchor);
+        const anchorClock = raClockFormatters[zone].format(anchor);
         const anchorMinutes = minutes(anchorClock);
         const anchorEpoch = anchor.getTime();
         const dayCandidates: AgendaFreeSlot[] = [];

@@ -409,9 +409,9 @@ export function replicatedAgendaCapacity(agenda: AgendaRow, date: string, now = 
             } else {
                 for (const time of [block.startsAt, block.endsAt]) {
                     const epoch = Date.parse(time);
-                    const local = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(epoch));
+                    const local = localDateFormatter(timezone).format(new Date(epoch));
                     if (local !== date) continue;
-                    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(epoch));
+                    const parts = localClockFormatter(timezone).format(new Date(epoch));
                     const minute = minutesFromTime(parts);
                     if (minute !== null && minute > start && minute < end) boundaries.add(minute);
                 }
@@ -665,7 +665,12 @@ function overlaps(
     );
 }
 
+// Bounded cache of pure timezone conversions; no agenda or patient data is retained.
+const zonedEpochCache = new Map<string, number>();
 export function zonedDateTimeToEpoch(date: string, time: string, timeZone: string) {
+    const cacheKey = timeZone + "|" + date + "|" + time;
+    const cached = zonedEpochCache.get(cacheKey);
+    if (cached !== undefined) return cached;
     const [year, month, day] = date.split("-").map(Number);
     const [hour, minute] = time.split(":").map(Number);
     const guess = Date.UTC(year, month - 1, day, hour, minute);
@@ -675,6 +680,10 @@ export function zonedDateTimeToEpoch(date: string, time: string, timeZone: strin
     if (correctedOffset !== offset) {
         offset = correctedOffset;
         result = guess - offset;
+    }
+    if (Number.isFinite(result)) {
+        if (zonedEpochCache.size >= 8192) zonedEpochCache.delete(zonedEpochCache.keys().next().value!);
+        zonedEpochCache.set(cacheKey, result);
     }
     return result;
 }
@@ -735,11 +744,31 @@ function toIsoDate(value: string) {
     return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
 }
 
-function isValidTimezone(value: string) {
-    try {
-        new Intl.DateTimeFormat("en-US", { timeZone: value });
-        return true;
-    } catch {
-        return false;
+const validTimezones = new Map<string, boolean>();
+const localDateFormatters = new Map<string, Intl.DateTimeFormat>();
+const localClockFormatters = new Map<string, Intl.DateTimeFormat>();
+function localDateFormatter(timeZone: string) {
+    let formatter = localDateFormatters.get(timeZone);
+    if (!formatter) {
+        formatter = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+        localDateFormatters.set(timeZone, formatter);
     }
+    return formatter;
+}
+function localClockFormatter(timeZone: string) {
+    let formatter = localClockFormatters.get(timeZone);
+    if (!formatter) {
+        formatter = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+        localClockFormatters.set(timeZone, formatter);
+    }
+    return formatter;
+}
+function isValidTimezone(value: string) {
+    const cached = validTimezones.get(value);
+    if (cached !== undefined) return cached;
+    let valid = true;
+    try { new Intl.DateTimeFormat("en-US", { timeZone: value }); }
+    catch { valid = false; }
+    if (validTimezones.size < 128) validTimezones.set(value, valid);
+    return valid;
 }
