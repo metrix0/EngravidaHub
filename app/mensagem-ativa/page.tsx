@@ -52,6 +52,7 @@ import { CadencedDeliveryToggle } from "@/components/active-messages/CadencedDel
 import {
     SpreadsheetImportModal,
     type SpreadsheetImportSendPayload,
+    type SpreadsheetImportClient,
 } from "@/components/active-messages/SpreadsheetImportModal";
 import { useDashboardDateFilter } from "@/components/dashboard/DashboardHeader";
 import ButtonGroup from "@/components/ui/ButtonGroup";
@@ -139,8 +140,83 @@ type ActiveMessageCadenceResponse = {
 
 type ActiveMessageDeliveryMode = "immediate" | "cadenced";
 
+type RecipientFilters = {
+    search?: string;
+    stages?: string[];
+    tunnels?: string[];
+    origins?: string[];
+    closing_tags?: string[];
+    windows?: string[];
+    active_sends?: string[];
+    date_start?: string | null;
+    date_end?: string | null;
+    requested_id?: string;
+    requested_phone?: string;
+};
+
+type RecipientPageData = Omit<ActiveMessagesPageResponse, "history"> & {
+    total: number;
+    selectable_count: number;
+    page: number;
+    selected_ids: string[];
+    filter_options: { tunnels: string[]; origins: string[]; closing_tags: string[] } | null;
+    requested_client: ActiveMessageClient | null;
+};
+
+type RecipientQuery = {
+    mode?: "page" | "selection" | "intersection" | "import";
+    page?: number;
+    filters?: RecipientFilters;
+    include_options?: boolean;
+    selected_ids?: string[];
+};
+
+async function requestRecipients<T>(query: RecipientQuery, signal?: AbortSignal): Promise<T> {
+    const response = await fetch("/api/mensagem-ativa", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(query),
+        signal,
+    });
+    const json = await response.json();
+    if (!response.ok) throw new Error(json.error ?? "Não foi possível carregar os destinatários");
+    return json as T;
+}
+
+async function loadRecipientCollection<T>(
+    mode: "selection" | "import",
+    filters: RecipientFilters,
+    key: "selection" | "clients",
+    pageSize: number,
+    signal?: AbortSignal,
+): Promise<T[]> {
+    type Result = { total: number } & Partial<Record<typeof key, T[]>>;
+    const first = await requestRecipients<Result>({ mode, filters, page: 1 }, signal);
+    const items = [...(first[key] ?? [])];
+    const pages = Math.ceil(first.total / pageSize);
+    for (let start = 2; start <= pages; start += 4) {
+        const batch = await Promise.all(Array.from(
+            { length: Math.min(4, pages - start + 1) },
+            (_, index) => requestRecipients<Result>({ mode, filters, page: start + index }, signal),
+        ));
+        for (const result of batch) {
+            if (result.total !== first.total) throw new Error("A lista de clientes mudou. Tente novamente.");
+            items.push(...(result[key] ?? []));
+        }
+    }
+    if (items.length !== first.total) throw new Error("A lista de clientes mudou. Tente novamente.");
+    return items;
+}
+
 export default function MensagemAtivaPage() {
-    const [data, setData] = useState<ActiveMessagesPageResponse | null>(null);
+    const [data, setData] = useState<RecipientPageData | null>(null);
+    const [loadedKey, setLoadedKey] = useState("");
+    const [refreshVersion, setRefreshVersion] = useState(0);
+    const [history, setHistory] = useState<ActiveMessageSendHistory[]>([]);
+    const [historyLoading, setHistoryLoading] = useState(true);
+    const [historyError, setHistoryError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -150,9 +226,14 @@ export default function MensagemAtivaPage() {
     const [dynamicValuesByTemplate, setDynamicValuesByTemplate] = useState<
         Record<string, Record<string, string>>
     >({});
-    const [selectedClientIds, setSelectedClientIds] = useState<Set<string>>(
-        () => new Set(),
+    const [selectedClientIds, setSelectedClientIds] = useState<Map<string, boolean>>(
+        () => new Map(),
     );
+    const [selectedMatchingIds, setSelectedMatchingIds] = useState<Set<string>>(() => new Set());
+    const [selectionLoading, setSelectionLoading] = useState(false);
+    const selectionAbortRef = useRef<AbortController | null>(null);
+    const selectionRef = useRef(selectedClientIds);
+    const metadataLoadedRef = useRef(false);
 
     const [search, setSearch] = useState("");
     const [stageValues, setStageValues] = useState<string[]>([]);
@@ -182,117 +263,112 @@ export default function MensagemAtivaPage() {
         };
     }
 
-    async function loadPage({
-        silent = false,
-        refresh = false,
-        signal,
-    }: {
-        silent?: boolean;
-        refresh?: boolean;
-        signal?: AbortSignal;
-    } = {}) {
-        if (!silent) {
-            setLoading(true);
-        }
+    const filters = useMemo<RecipientFilters>(() => ({
+        search: normalize(search),
+        stages: stageValues,
+        tunnels: tunnelValues,
+        origins: originValues,
+        closing_tags: closingTagValues,
+        windows: windowValues,
+        active_sends: activeSendValues,
+        date_start: lastClientMessageRange.start,
+        date_end: lastClientMessageRange.end,
+    }), [search, stageValues, tunnelValues, originValues, closingTagValues, windowValues, activeSendValues, lastClientMessageRange]);
+    const queryKey = JSON.stringify([filters, currentPage, refreshVersion]);
+    const recipientLoading = loadedKey !== queryKey;
+    const recipientsReady = !recipientLoading && !loadError && !selectionLoading;
 
-        try {
-            setLoadError(null);
-
-            const response = await fetch(
-                refresh ? "/api/mensagem-ativa?refresh=1" : "/api/mensagem-ativa",
-                {
-                credentials: "include",
-                cache: "no-store",
-                    signal,
-                },
-            );
-            const json = (await response.json()) as
-                | ActiveMessagesPageResponse
-                | { error?: string };
-
-            if (!response.ok) {
-                throw new Error(
-                    "error" in json && json.error
-                        ? json.error
-                        : "Não foi possível carregar a Mensagem Ativa",
-                );
-            }
-
-            const nextData = json as ActiveMessagesPageResponse;
-
-            setData(nextData);
-            setTemplateId((current) =>
-                current &&
-                nextData.templates.some((item) => item.id === current)
-                    ? current
-                    : nextData.templates[0]?.id ?? "",
-            );
-            setTemplateSender((current) =>
-                nextData.template_senders.some(
-                    (option) => option.value === current,
-                )
-                    ? current
-                    : nextData.template_senders[0]?.value ?? "secondary",
-            );
-        } catch (error) {
-            if (signal?.aborted) return;
-            console.error("[mensagem-ativa] failed to load", error);
-            setLoadError(
-                error instanceof Error
-                    ? error.message
-                    : "Não foi possível carregar a Mensagem Ativa",
-            );
-        } finally {
-            if (!silent && !signal?.aborted) {
-                setLoading(false);
-            }
-        }
-    }
+    useEffect(() => {
+        selectionRef.current = selectedClientIds;
+    }, [selectedClientIds]);
 
     useEffect(() => {
         const controller = new AbortController();
-        void loadPage({ signal: controller.signal });
-
-        return () => controller.abort();
-    }, []);
+        const signal = controller.signal;
+        async function loadPage() {
+            setLoadError(null);
+            try {
+                const selectedIds = [...selectionRef.current.keys()];
+                const params = new URLSearchParams(window.location.search);
+                const requestedPhone = !deepLinkAppliedRef.current ? params.get("phone")?.trim() ?? "" : "";
+                const requestedId = !deepLinkAppliedRef.current ? params.get("client_id")?.trim() ?? "" : "";
+                const nextData = await requestRecipients<RecipientPageData>({
+                    filters: { ...filters, requested_id: requestedId, requested_phone: normalizePhone(requestedPhone) },
+                    page: currentPage,
+                    include_options: !metadataLoadedRef.current,
+                    selected_ids: selectedIds.slice(0, 10000),
+                }, signal);
+                const matching = [...nextData.selected_ids];
+                for (let offset = 10000; offset < selectedIds.length; offset += 10000) {
+                    const extra = await requestRecipients<{ selected_ids: string[] }>({
+                        mode: "intersection", filters, selected_ids: selectedIds.slice(offset, offset + 10000),
+                    }, signal);
+                    matching.push(...extra.selected_ids);
+                }
+                if (signal.aborted) return;
+                if (nextData.filter_options) metadataLoadedRef.current = true;
+                setData((current) => ({
+                    ...nextData,
+                    templates: nextData.templates ?? current?.templates ?? [],
+                    template_senders: nextData.template_senders ?? current?.template_senders ?? [],
+                    stages: nextData.stages ?? current?.stages ?? [],
+                    filter_options: nextData.filter_options ?? current?.filter_options ?? null,
+                }));
+                setSelectedMatchingIds(new Set(matching.filter((id) => selectionRef.current.has(id))));
+                if (nextData.templates) {
+                    setTemplateId((current) => current && nextData.templates.some((item) => item.id === current)
+                        ? current : nextData.templates[0]?.id ?? "");
+                    setTemplateSender((current) => nextData.template_senders.some((option) => option.value === current)
+                        ? current : nextData.template_senders[0]?.value ?? "secondary");
+                }
+                setLoadedKey(queryKey);
+                if (!deepLinkAppliedRef.current) {
+                    deepLinkAppliedRef.current = true;
+                    const requestedClient = nextData.requested_client;
+                    const phoneForSearch = requestedPhone || requestedClient?.phone?.trim() || "";
+                    if (phoneForSearch) setSearch(phoneForSearch);
+                    if (requestedClient?.phone?.trim()) {
+                        setSelectedClientIds(new Map([[requestedClient.id, requestedClient.whatsapp_window_open]]));
+                    }
+                }
+            } catch (error) {
+                if (signal.aborted) return;
+                console.error("[mensagem-ativa] failed to load", error);
+                setLoadError(error instanceof Error ? error.message : "Não foi possível carregar a Mensagem Ativa");
+                setLoadedKey(queryKey);
+            } finally {
+                if (!signal.aborted) setLoading(false);
+            }
+        }
+        const timer = setTimeout(() => void loadPage(), metadataLoadedRef.current ? 120 : 0);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+            selectionAbortRef.current?.abort();
+        };
+    }, [filters, currentPage, queryKey]);
 
     useEffect(() => {
-        if (!data || deepLinkAppliedRef.current) {
-            return;
+        const controller = new AbortController();
+        async function loadHistory() {
+            setHistoryLoading(true);
+            setHistoryError(null);
+            try {
+                const response = await fetch("/api/mensagem-ativa?scope=history", {
+                    credentials: "include", cache: "no-store", signal: controller.signal,
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error ?? "Não foi possível carregar o histórico de envios");
+                if (!controller.signal.aborted) setHistory(result.history);
+            } catch (error) {
+                if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : "Não foi possível carregar o histórico de envios");
+            } finally {
+                if (!controller.signal.aborted) setHistoryLoading(false);
+            }
         }
-
-        const params = new URLSearchParams(window.location.search);
-        const requestedPhone = params.get("phone")?.trim() ?? "";
-        const requestedClientId = params.get("client_id")?.trim() ?? "";
-
-        if (!requestedPhone && !requestedClientId) {
-            deepLinkAppliedRef.current = true;
-            return;
-        }
-
-        const requestedPhoneDigits = normalizePhone(requestedPhone);
-        const requestedClient =
-            data.clients.find((client) => client.id === requestedClientId) ??
-            data.clients.find(
-                (client) =>
-                    requestedPhoneDigits.length > 0 &&
-                    normalizePhone(client.phone) === requestedPhoneDigits,
-            ) ??
-            null;
-
-        const phoneForSearch =
-            requestedPhone || requestedClient?.phone?.trim() || "";
-
-        if (phoneForSearch) {
-            setSearch(phoneForSearch);
-        }
-
-        if (requestedClient?.phone?.trim()) {
-            setSelectedClientIds(new Set([requestedClient.id]));
-        }
-
-        deepLinkAppliedRef.current = true;
-    }, [data]);
+        void loadHistory();
+        return () => controller.abort();
+    }, [refreshVersion]);
 
     const stageById = useMemo(
         () =>
@@ -328,58 +404,15 @@ export default function MensagemAtivaPage() {
             : true,
     );
 
-    const tunnelOptions = useMemo(() => {
-        const values = new Set<string>();
-
-        for (const client of data?.clients ?? []) {
-            const tunnel = client.last_tunnel?.trim();
-            if (tunnel) values.add(tunnel);
-        }
-
-        return [...values]
-            .sort((first, second) =>
-                first.localeCompare(second, "pt-BR"),
-            )
-            .map((value) => ({ label: value, value }));
-    }, [data?.clients]);
-
-    const originOptions = useMemo(() => {
-        const values = new Set<string>();
-
-        for (const client of data?.clients ?? []) {
-            values.add(client.last_origin?.trim() || "__NULL__");
-        }
-
-        return [...values]
-            .sort((first, second) =>
-                first.localeCompare(second, "pt-BR"),
-            )
-            .map((value) => ({
-                label: value === "__NULL__" ? "Sem origem" : value,
-                value,
-            }));
-    }, [data?.clients]);
-
-    const closingTagOptions = useMemo(() => {
-        const values = new Set<string>();
-
-        for (const client of data?.clients ?? []) {
-            const closingTag = client.last_closing_tag?.trim();
-
-            if (closingTag) {
-                values.add(closingTag);
-            }
-        }
-
-        return [...values]
-            .sort((first, second) =>
-                first.localeCompare(second, "pt-BR"),
-            )
-            .map((value) => ({
-                label: value,
-                value,
-            }));
-    }, [data?.clients]);
+    const tunnelOptions = useMemo(() => [...(data?.filter_options?.tunnels ?? [])]
+        .sort((first, second) => first.localeCompare(second, "pt-BR"))
+        .map((value) => ({ label: value, value })), [data?.filter_options]);
+    const originOptions = useMemo(() => [...(data?.filter_options?.origins ?? [])]
+        .sort((first, second) => first.localeCompare(second, "pt-BR"))
+        .map((value) => ({ label: value === "__NULL__" ? "Sem origem" : value, value })), [data?.filter_options]);
+    const closingTagOptions = useMemo(() => [...(data?.filter_options?.closing_tags ?? [])]
+        .sort((first, second) => first.localeCompare(second, "pt-BR"))
+        .map((value) => ({ label: value, value })), [data?.filter_options]);
 
     const stageFilterSections = useMemo(() => {
         const groups = new Map<
@@ -422,6 +455,7 @@ export default function MensagemAtivaPage() {
                         stageIds.has(stageId),
                     ),
                     onChange: (nextValues: string[]) => {
+                        setCurrentPage(1);
                         setStageValues((currentValues) => [
                             ...currentValues.filter(
                                 (stageId) => !stageIds.has(stageId),
@@ -442,152 +476,20 @@ export default function MensagemAtivaPage() {
             });
     }, [data?.stages, stageValues]);
 
-    const filteredClients = useMemo(() => {
-        const term = normalize(search);
-
-        return (data?.clients ?? []).filter((client) => {
-            if (
-                stageValues.length > 0 &&
-                (!client.funnel_stage_id ||
-                    !stageValues.includes(client.funnel_stage_id))
-            ) {
-                return false;
-            }
-
-            if (
-                tunnelValues.length > 0 &&
-                !tunnelValues.includes(client.last_tunnel?.trim() || "")
-            ) {
-                return false;
-            }
-
-            if (
-                originValues.length > 0 &&
-                !originValues.includes(
-                    client.last_origin?.trim() || "__NULL__",
-                )
-            ) {
-                return false;
-            }
-
-            if (
-                closingTagValues.length > 0 &&
-                !closingTagValues.includes(
-                    client.last_closing_tag?.trim() || "",
-                )
-            ) {
-                return false;
-            }
-
-            if (
-                !isTimestampInsideDateRange(
-                    client.last_client_message_at,
-                    lastClientMessageRange,
-                )
-            ) {
-                return false;
-            }
-
-            if (windowValues.length > 0) {
-                const windowStatus = client.whatsapp_window_open
-                    ? "open"
-                    : "expired";
-
-                if (!windowValues.includes(windowStatus)) {
-                    return false;
-                }
-            }
-
-            if (activeSendValues.length > 0) {
-                const sentStatus = client.last_active_message_sent_at
-                    ? "sent"
-                    : "never";
-
-                if (!activeSendValues.includes(sentStatus)) {
-                    return false;
-                }
-            }
-
-            if (!term) {
-                return true;
-            }
-
-            return [client.name, client.phone, client.email]
-                .filter(Boolean)
-                .some((value) =>
-                    normalize(String(value)).includes(term),
-                );
-        });
-    }, [
-        activeSendValues,
-        closingTagValues,
-        data?.clients,
-        lastClientMessageRange,
-        search,
-        originValues,
-        stageValues,
-        tunnelValues,
-        windowValues,
-    ]);
-
-    const totalPages = Math.max(
-        1,
-        Math.ceil(filteredClients.length / CLIENTS_PER_PAGE),
-    );
-    const visiblePage = Math.min(currentPage, totalPages);
-
-    const pageClients = useMemo(() => {
-        const start = (visiblePage - 1) * CLIENTS_PER_PAGE;
-
-        return filteredClients.slice(
-            start,
-            start + CLIENTS_PER_PAGE,
-        );
-    }, [filteredClients, visiblePage]);
-
-    const pageRows = useMemo<ClientRow[]>(
-        () =>
-            pageClients.map((client) => ({
-                client,
-                stage: client.funnel_stage_id
-                    ? stageById.get(client.funnel_stage_id) ?? null
-                    : null,
-            })),
-        [pageClients, stageById],
-    );
-
-    const selectableFilteredClientIds = useMemo(
-        () =>
-            filteredClients
-                .filter((client) => Boolean(client.phone?.trim()))
-                .map((client) => client.id),
-        [filteredClients],
-    );
+    const filteredCount = data?.total ?? 0;
+    const totalPages = Math.max(1, Math.ceil(filteredCount / CLIENTS_PER_PAGE));
+    const visiblePage = data?.page ?? currentPage;
+    const pageRows = useMemo<ClientRow[]>(() => (data?.clients ?? []).map((client) => ({
+        client,
+        stage: client.funnel_stage_id ? stageById.get(client.funnel_stage_id) ?? null : null,
+    })), [data?.clients, stageById]);
 
     const selectedCount = selectedClientIds.size;
-    const selectedInFilterCount =
-        selectableFilteredClientIds.filter((id) =>
-            selectedClientIds.has(id),
-        ).length;
-    const allFilteredSelected =
-        selectableFilteredClientIds.length > 0 &&
-        selectedInFilterCount ===
-            selectableFilteredClientIds.length;
-    const someFilteredSelected =
-        selectedInFilterCount > 0 && !allFilteredSelected;
-
-    const openWindowCount = useMemo(
-        () =>
-            [...selectedClientIds].filter((clientId) => {
-                const client = data?.clients.find(
-                    (item) => item.id === clientId,
-                );
-
-                return Boolean(client?.whatsapp_window_open);
-            }).length,
-        [data?.clients, selectedClientIds],
-    );
-
+    const selectedInFilterCount = selectedMatchingIds.size;
+    const selectableCount = data?.selectable_count ?? 0;
+    const allFilteredSelected = selectableCount > 0 && selectedInFilterCount === selectableCount;
+    const someFilteredSelected = selectedInFilterCount > 0 && !allFilteredSelected;
+    const openWindowCount = useMemo(() => [...selectedClientIds.values()].filter(Boolean).length, [selectedClientIds]);
     const templateWindowCount = selectedCount - openWindowCount;
 
     const columns: DataTableColumn<ClientRow>[] = [
@@ -602,20 +504,21 @@ export default function MensagemAtivaPage() {
                             ? "Desmarcar clientes filtrados"
                             : "Selecionar todos os clientes filtrados"
                     }
-                    onChange={toggleAllFiltered}
+                    disabled={!recipientsReady || selectableCount === 0}
+                    onChange={() => void toggleAllFiltered()}
                 />
             ),
             width: "5%",
             render: ({ client }) => (
                 <SelectionCheckbox
                     checked={selectedClientIds.has(client.id)}
-                    disabled={!client.phone?.trim()}
+                    disabled={!recipientsReady || !client.phone?.trim()}
                     title={
                         client.phone?.trim()
                             ? `Selecionar ${client.name ?? "cliente"}`
                             : "Cliente sem telefone"
                     }
-                    onChange={() => toggleClient(client.id)}
+                    onChange={() => toggleClient(client)}
                 />
             ),
         },
@@ -784,7 +687,8 @@ export default function MensagemAtivaPage() {
                         : ""
                 }`,
             });
-            await loadPage({ silent: true, refresh: true });
+            metadataLoadedRef.current = false;
+            setRefreshVersion((current) => current + 1);
             return true;
         } catch (error) {
             console.error("[mensagem-ativa] send failed", error);
@@ -810,7 +714,7 @@ export default function MensagemAtivaPage() {
         messagesPerDay?: number;
     }) {
         const sent = await submitSend({
-            clientIds: [...selectedClientIds],
+            clientIds: [...selectedClientIds.keys()],
             filters: {
                 search: search.trim() || null,
                 funnel_stage_ids: stageValues,
@@ -827,7 +731,7 @@ export default function MensagemAtivaPage() {
         });
 
         setConfirmationOpen(false);
-        if (sent) setSelectedClientIds(new Set());
+        if (sent) clearSelection();
     }
 
     async function handleSpreadsheetSend(
@@ -914,40 +818,68 @@ export default function MensagemAtivaPage() {
         }
     }
 
-    function toggleClient(clientId: string) {
-        setSelectedClientIds((current) => {
-            const next = new Set(current);
-
-            if (next.has(clientId)) {
-                next.delete(clientId);
-            } else {
-                next.add(clientId);
-            }
-
-            return next;
-        });
+    function toggleClient(client: ActiveMessageClient) {
+        if (!recipientsReady || !client.phone?.trim()) return;
+        const next = new Map(selectedClientIds);
+        const matching = new Set(selectedMatchingIds);
+        if (next.has(client.id)) {
+            next.delete(client.id);
+            matching.delete(client.id);
+        } else {
+            next.set(client.id, client.whatsapp_window_open);
+            matching.add(client.id);
+        }
+        setSelectedClientIds(next);
+        setSelectedMatchingIds(matching);
     }
 
-    function toggleAllFiltered() {
-        setSelectedClientIds((current) => {
-            const next = new Set(current);
-
-            if (selectedInFilterCount > 0) {
-                for (const id of selectableFilteredClientIds) {
-                    next.delete(id);
-                }
-            } else {
-                for (const id of selectableFilteredClientIds) {
-                    next.add(id);
-                }
+    async function toggleAllFiltered() {
+        if (!recipientsReady) return;
+        if (selectedInFilterCount > 0) {
+            setSelectedClientIds((current) => {
+                const next = new Map(current);
+                for (const id of selectedMatchingIds) next.delete(id);
+                return next;
+            });
+            setSelectedMatchingIds(new Set());
+            return;
+        }
+        const controller = new AbortController();
+        selectionAbortRef.current = controller;
+        setSelectionLoading(true);
+        try {
+            const rows = await loadRecipientCollection<[string, boolean]>("selection", filters, "selection", 10000, controller.signal);
+            if (controller.signal.aborted) return;
+            const matching = new Set(rows.map(([id]) => id));
+            if (matching.size !== rows.length) throw new Error("A lista de clientes mudou. Tente novamente.");
+            setSelectedClientIds((current) => new Map([...current, ...rows]));
+            setSelectedMatchingIds(matching);
+        } catch (error) {
+            if (!controller.signal.aborted) setFeedback({
+                tone: "error", title: "Não foi possível selecionar os destinatários",
+                description: error instanceof Error ? error.message : "Tente novamente.",
+            });
+        } finally {
+            if (selectionAbortRef.current === controller) {
+                selectionAbortRef.current = null;
+                setSelectionLoading(false);
             }
-
-            return next;
-        });
+        }
     }
 
     function clearSelection() {
-        setSelectedClientIds(new Set());
+        selectionAbortRef.current?.abort();
+        selectionRef.current = new Map();
+        setSelectedClientIds(new Map());
+        setSelectedMatchingIds(new Set());
+    }
+
+    async function loadSpreadsheetClients() {
+        const clients = await loadRecipientCollection<SpreadsheetImportClient>("import", {}, "clients", 5000);
+        if (new Set(clients.map((client) => client.id)).size !== clients.length) {
+            throw new Error("A lista de clientes mudou. Tente novamente.");
+        }
+        return clients;
     }
 
     function updateDynamicValue(
@@ -1015,7 +947,7 @@ export default function MensagemAtivaPage() {
                             <h2 className="text-lg font-bold text-text">
                                 Destinatários{" "}
                                 <span className="text-slate-500">
-                                    ({filteredClients.length})
+                                    {recipientLoading ? "" : "(" + filteredCount + ")"}
                                 </span>
                             </h2>
 
@@ -1159,7 +1091,7 @@ export default function MensagemAtivaPage() {
                                         setConfirmationOpen(true)
                                     }
                                     disabled={
-                                        selectedCount === 0 || sending
+                                        selectedCount === 0 || sending || !recipientsReady
                                     }
                                     className="flex h-11 min-w-[120px] cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-5 text-sm font-bold text-white shadow-sm transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
                                 >
@@ -1177,33 +1109,35 @@ export default function MensagemAtivaPage() {
                         </div>
                     </div>
 
-                    <DataTable
-                        columns={columns}
-                        rows={pageRows}
-                        getRowKey={(row: ClientRow) =>
-                            row.client.id
-                        }
-                        emptyMessage="Nenhum cliente encontrado."
-                    />
+                    {recipientLoading ? (
+                        <Skeleton className="m-4 h-[520px] rounded-xl" />
+                    ) : (
+                        <DataTable
+                            columns={columns}
+                            rows={loadError ? [] : pageRows}
+                            getRowKey={(row: ClientRow) => row.client.id}
+                            emptyMessage={loadError ? "Não foi possível carregar os destinatários." : "Nenhum cliente encontrado."}
+                        />
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 px-6 py-5">
                         <div className="text-sm text-slate-500">
-                            {filteredClients.length === 0
+                            {recipientLoading ? "Carregando..." : selectionLoading ? "Selecionando destinatários..." : filteredCount === 0
                                 ? "Nenhum resultado"
                                 : `Mostrando ${
-                                      (currentPage - 1) *
+                                      (visiblePage - 1) *
                                           CLIENTS_PER_PAGE +
                                       1
                                   }–${Math.min(
-                                      currentPage *
+                                      visiblePage *
                                           CLIENTS_PER_PAGE,
-                                      filteredClients.length,
+                                      filteredCount,
                                   )} de ${
-                                      filteredClients.length
+                                      filteredCount
                                   }`}
                         </div>
 
-                        {totalPages > 1 ? (
+                        {!recipientLoading && !loadError && totalPages > 1 ? (
                             <Pagination
                                 totalPages={totalPages}
                                 currentPage={visiblePage}
@@ -1213,11 +1147,10 @@ export default function MensagemAtivaPage() {
                     </div>
                 </section>
 
-                <HistoryTable
-                    key={data?.history[0]?.id ?? "empty-history"}
-                    history={data?.history ?? []}
-                />
-                <ActiveMessageAnalytics history={data?.history ?? []} />
+                {historyLoading ? <Skeleton className="mt-10 h-72 rounded-2xl" /> : historyError ? (
+                    <div className="mt-10 rounded-xl border border-red/20 bg-red-soft px-4 py-3 text-sm font-bold text-red">{historyError}</div>
+                ) : <HistoryTable key={history[0]?.id ?? "empty-history"} history={history} />}
+                <ActiveMessageAnalytics refreshKey={refreshVersion} />
                 <div className="pt-16" />
             </section>
 
@@ -1238,7 +1171,7 @@ export default function MensagemAtivaPage() {
 
             <SpreadsheetImportModal
                 open={spreadsheetImportOpen}
-                clients={data?.clients ?? []}
+                loadClients={loadSpreadsheetClients}
                 templateName={selectedTemplate?.name ?? null}
                 templateReady={Boolean(
                     selectedTemplate && templateFieldsComplete,
@@ -1392,7 +1325,7 @@ function TemplateCard({
     );
 }
 
-function ActiveMessageAnalytics({ history }: { history: ActiveMessageSendHistory[] }) {
+function ActiveMessageAnalytics({ refreshKey }: { refreshKey: number }) {
     const [analyticsHistory, setAnalyticsHistory] = useState<ActiveMessageAnalyticsHistoryItem[]>([]);
     const [landingPageHistory, setLandingPageHistory] = useState<ActiveMessageAnalyticsHistoryItem[]>([]);
     const [landingPageError, setLandingPageError] = useState<string | null>(null);
@@ -1406,7 +1339,7 @@ function ActiveMessageAnalytics({ history }: { history: ActiveMessageSendHistory
         params.set("include_landing_page", "1");
         return params.toString();
     }, [dateFilterReady, period, selectedRange]);
-    const historyRefreshKey = history[0]?.id ?? "";
+
     useEffect(() => {
         if (!analyticsQuery) return;
         const controller = new AbortController();
@@ -1431,7 +1364,7 @@ function ActiveMessageAnalytics({ history }: { history: ActiveMessageSendHistory
         }
         void loadAnalytics();
         return () => controller.abort();
-    }, [analyticsQuery, historyRefreshKey]);
+    }, [analyticsQuery, refreshKey]);
     const initialAnalyticsLoading = analyticsLoading && analyticsHistory.length === 0;
     return (
         <section className="mt-10">
@@ -1986,36 +1919,6 @@ function getDatabaseParameterLabel(field: string) {
 
     return String(field);
 }
-
-function isTimestampInsideDateRange(
-    timestamp: string | null,
-    range: DateRange,
-) {
-    if (!range.start) {
-        return true;
-    }
-
-    if (!timestamp) {
-        return false;
-    }
-
-    const date = new Date(timestamp);
-
-    if (!Number.isFinite(date.getTime())) {
-        return false;
-    }
-
-    const dateKey = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "America/Sao_Paulo",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-    }).format(date);
-    const end = range.end ?? range.start;
-
-    return dateKey >= range.start && dateKey <= end;
-}
-
 
 function normalizePhone(value: string | null | undefined) {
     return value?.replace(/\D/g, "") ?? "";

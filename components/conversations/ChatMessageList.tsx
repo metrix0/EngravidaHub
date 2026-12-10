@@ -38,6 +38,7 @@ type ChatMessageListProps = {
     scrollbarClassName?: string;
     topContent?: ReactNode;
     enablePrewrittenMessages?: boolean;
+    transferThreadId?: string | null;
     autoScrollToBottom?: boolean;
     attachmentAccess?: "inbox" | "conversation";
     onQuoteMessage?: (quote: string) => void;
@@ -68,6 +69,7 @@ export function ChatMessageList({
     scrollbarClassName = DEFAULT_SCROLLBAR_CLASS,
     topContent,
     enablePrewrittenMessages = true,
+    transferThreadId,
     autoScrollToBottom = true,
     attachmentAccess = "inbox",
     onQuoteMessage,
@@ -331,7 +333,7 @@ export function ChatMessageList({
             </div>
 
             {enablePrewrittenMessages ? (
-                <InboxPrewrittenMessagesController messageListRef={rootRef} />
+                <InboxPrewrittenMessagesController messageListRef={rootRef} transferThreadId={transferThreadId} />
             ) : null}
 
             {floatingThreadId ? (

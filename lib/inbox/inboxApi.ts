@@ -15,6 +15,8 @@ export const INBOX_THREAD_CACHE_CHANGED_EVENT =
     "inbox-thread-cache-changed";
 
 const OPTIMISTIC_CACHE_TTL_MS = 5_000;
+const SEND_REQUEST_TIMEOUT_MS = 15_000;
+const SEND_VERIFICATION_TIMEOUT_MS = 4_000;
 
 type AddClientNoteResponse = {
     ok: boolean;
@@ -28,6 +30,8 @@ type OptimisticAddClientNoteResponse = {
 
 type PersistedInboxMessageRow = {
     id: string;
+    external_id?: string | null;
+    external_contact_id?: string | null;
     sender_type?: string | null;
     sender_name?: string | null;
     text?: string | null;
@@ -42,6 +46,7 @@ export type SendInboxMessageResponse = {
     thread_id: string;
     reopened: boolean;
     persisted?: boolean;
+    provider_external_id?: string;
     blip_message_id?: string;
     zernio_message_ids?: string[];
 };
@@ -59,6 +64,7 @@ type ThreadListCacheEntry = {
 type ThreadListOptimisticSnapshot = {
     cacheKey: string;
     item: InboxThreadListItem;
+    optimisticItem: InboxThreadListItem;
 };
 
 type OptimisticMessageContext = {
@@ -75,9 +81,15 @@ const threadDetailFreshUntil = new Map<string, number>();
 const threadListCache = new Map<string, ThreadListCacheEntry>();
 const pendingNoteIdsByThread = new Map<string, Set<string>>();
 const pendingMessageIdsByThread = new Map<string, Set<string>>();
+const recentSendsByDetail = new Map<string, Map<string, { message: InboxMessage; expiresAt: number }>>();
 
 function getDetailCacheKey(itemId: string, itemType: InboxItemType) {
     return `${itemType}:${itemId}`;
+}
+
+export function getCachedInboxThread(itemId: string, itemType: InboxItemType) {
+    const cached = threadDetailCache.get(getDetailCacheKey(itemId, itemType));
+    return cached ? cloneThreadResponse(cached) : null;
 }
 
 function getThreadListCacheKey(params: URLSearchParams) {
@@ -186,11 +198,24 @@ export async function fetchInboxThread(
     // A server refresh may arrive while a send is waiting on Meta. Keep only
     // pending local rows alongside the fresh server messages, never hide inbound messages.
     const pendingIds = cachedThreadId ? pendingMessageIdsByThread.get(cachedThreadId) : null;
+    const serverIds = new Set(threadResponse.item.messages.map((message) => message.id));
     if (currentThread && pendingIds?.size) {
-        const serverIds = new Set(threadResponse.item.messages.map((message) => message.id));
         threadResponse.item.messages.push(...currentThread.item.messages.filter(
             (message) => pendingIds.has(message.id) && !serverIds.has(message.id),
         ));
+    }
+    const recentSends = recentSendsByDetail.get(cacheKey);
+    if (recentSends) {
+        const externalIds = new Set(threadResponse.item.messages.map((message) => message.external_id));
+        for (const [id, { message, expiresAt }] of recentSends) {
+            const persisted = serverIds.has(id) || (message.external_id && externalIds.has(message.external_id));
+            if (expiresAt <= Date.now() || (persisted && message.local_send_state === "accepted")) {
+                recentSends.delete(id);
+            } else if (!persisted) {
+                threadResponse.item.messages.push(message);
+            }
+        }
+        if (!recentSends.size) recentSendsByDetail.delete(cacheKey);
     }
     if (currentThread && cachedThreadId && hasPendingNotes(cachedThreadId)) {
         threadResponse.item.notes = currentThread.item.notes;
@@ -228,6 +253,7 @@ export async function postInboxSend(
                 response = await fetch(`/api/inbox/threads/${encodeURIComponent(itemId)}/messages`, {
                     method: "POST", credentials: "include",
                     headers: { "Content-Type": "application/json" }, body: payload,
+                    signal: AbortSignal.timeout(uncertain ? SEND_VERIFICATION_TIMEOUT_MS : SEND_REQUEST_TIMEOUT_MS),
                 });
                 json = await response.json();
             } catch {
@@ -240,8 +266,8 @@ export async function postInboxSend(
                 response.status < 500 && response.status !== 408 && json?.send_state !== "pending")) {
                 throw new Error(typeof json?.error === "string" ? json.error : "Não foi possível enviar a mensagem.");
             }
+            if (!uncertain) onVerifying?.();
             uncertain = true;
-            onVerifying?.();
         }
         throw new InboxSendUncertainError(verify);
     }
@@ -253,11 +279,13 @@ export async function sendInboxMessage({
     itemType,
     text,
     onVerifying,
+    waitFor,
 }: {
     itemId: string;
     itemType: InboxItemType;
     text: string;
     onVerifying?: () => void;
+    waitFor?: Promise<void>;
 }) {
     const normalizedText = text.trim();
 
@@ -272,35 +300,18 @@ export async function sendInboxMessage({
     });
 
     try {
+        if (waitFor) await waitFor;
         const result = await postInboxSend(itemId, { text: normalizedText, item_type: itemType }, onVerifying);
 
-        if (result.reopened) {
-            finishOptimisticMessage(optimisticContext, {
-                invalidate: true,
-            });
-            return result;
-        }
-
-        if ((result.messages?.length ?? 0) > 1) {
-            finishOptimisticMessage(optimisticContext, {
-                invalidate: true,
-            });
-            return result;
-        }
-
-        confirmOptimisticMessage(optimisticContext, result.message);
-        finishOptimisticMessage(optimisticContext);
+        confirmOptimisticMessage(optimisticContext, result);
+        finishOptimisticMessage(optimisticContext, { invalidate: result.reopened || result.persisted === false });
 
         return result;
     } catch (error) {
         if (error instanceof InboxSendUncertainError) {
             // Do not restore a stale snapshot over a real provider echo.
+            removeOptimisticMessage(optimisticContext);
             finishOptimisticMessage(optimisticContext, { invalidate: true });
-            const cached = threadDetailCache.get(optimisticContext.cacheKey);
-            if (cached) replaceCachedThread(optimisticContext.cacheKey, {
-                ...cached, item: { ...cached.item, messages: cached.item.messages.filter(message => message.id !== optimisticContext.optimisticId) },
-            });
-            notifyThreadCacheChanged(optimisticContext.threadId);
         } else rollbackOptimisticMessage(optimisticContext);
         throw error;
     }
@@ -518,9 +529,7 @@ function addOptimisticMessage({
 }): OptimisticMessageContext {
     const cacheKey = getDetailCacheKey(itemId, itemType);
     const cachedThread = threadDetailCache.get(cacheKey) ?? null;
-    const previousDetail = cachedThread
-        ? cloneThreadResponse(cachedThread)
-        : null;
+    const previousDetail = cachedThread;
     const optimisticId = createOptimisticMessageId();
     const sentAt = new Date().toISOString();
     const threadId = cachedThread?.item.thread_id ?? itemId;
@@ -534,6 +543,7 @@ function addOptimisticMessage({
 
         const optimisticMessage: InboxMessage = {
             id: optimisticId,
+            local_send_state: "sending",
             from: "attendant",
             sender_type: "attendant",
             sender_name: cachedThread.item.responsible ?? "Atendente",
@@ -576,35 +586,56 @@ function addOptimisticMessage({
 
 function confirmOptimisticMessage(
     context: OptimisticMessageContext,
-    savedMessage: PersistedInboxMessageRow | null,
+    result: SendInboxMessageResponse,
 ) {
     const cachedThread = threadDetailCache.get(context.cacheKey);
     if (!cachedThread) return;
+    const optimistic = cachedThread.item.messages.find(message => message.id === context.optimisticId);
+    if (!optimistic) return;
 
-    const messages = cachedThread.item.messages.map((message) => {
-        if (message.id !== context.optimisticId || !savedMessage) {
-            return message;
-        }
-
-        const sentAt = savedMessage.sent_at ?? message.sent_at;
-
+    const savedMessages = result.messages ?? (result.message ? [result.message] : []);
+    const confirmed: InboxMessage[] = savedMessages.map((savedMessage) => {
+        const sentAt = savedMessage.sent_at ?? optimistic.sent_at;
         return {
-            ...message,
+            ...optimistic,
             id: savedMessage.id,
-            sender_name: savedMessage.sender_name ?? message.sender_name,
-            text: savedMessage.text ?? message.text,
+            local_send_state: undefined,
+            external_id: savedMessage.external_id,
+            external_contact_id: savedMessage.external_contact_id,
+            sender_name: savedMessage.sender_name ?? optimistic.sender_name,
+            text: savedMessage.text ?? optimistic.text,
             sent_at: sentAt,
             time: formatMessageTime(sentAt),
             sequence_index:
-                savedMessage.sequence_index ?? message.sequence_index ?? null,
-        } satisfies InboxMessage;
+                savedMessage.sequence_index ?? optimistic.sequence_index ?? null,
+        };
     });
+    if (!confirmed.length) {
+        confirmed.push({ ...optimistic, local_send_state: "accepted", external_id: result.provider_external_id });
+    }
 
+    const messages = new Map(cachedThread.item.messages
+        .filter(message => message.id !== context.optimisticId)
+        .map(message => [message.id, message]));
+    const targetKey = result.reopened ? getDetailCacheKey(result.thread_id, "thread") : context.cacheKey;
+    const recent = recentSendsByDetail.get(targetKey) ?? new Map();
+    const existingExternalIds = new Set(cachedThread.item.messages.map(message => message.external_id));
+    for (const message of confirmed) {
+        if (message.local_send_state === "accepted" && message.external_id && existingExternalIds.has(message.external_id)) continue;
+        messages.set(message.id, messages.get(message.id) ?? message);
+        recent.set(message.id, {
+            message,
+            expiresAt: message.local_send_state === "accepted" && message.external_id
+                ? Infinity
+                : Date.now() + OPTIMISTIC_CACHE_TTL_MS,
+        });
+    }
+    if (recent.size) recentSendsByDetail.set(targetKey, recent);
     replaceCachedThread(context.cacheKey, {
         ...cachedThread,
         item: {
             ...cachedThread.item,
-            messages: [...new Map(messages.map((message) => [message.id, message])).values()],
+            messages: [...messages.values()],
         },
     });
 
@@ -612,6 +643,23 @@ function confirmOptimisticMessage(
         context.cacheKey,
         Date.now() + OPTIMISTIC_CACHE_TTL_MS,
     );
+}
+
+function removeOptimisticMessage(context: OptimisticMessageContext) {
+    const cached = threadDetailCache.get(context.cacheKey);
+    if (!cached) return;
+    const optimistic = cached.item.messages.find(message => message.id === context.optimisticId);
+    if (!optimistic) return;
+    const previous = context.previousDetail?.item;
+    const restorePreview = previous && cached.item.preview === optimistic.text;
+    replaceCachedThread(context.cacheKey, {
+        ...cached,
+        item: {
+            ...cached.item,
+            ...(restorePreview ? { preview: previous.preview, time: previous.time, lastContact: previous.lastContact } : {}),
+            messages: cached.item.messages.filter(message => message.id !== context.optimisticId),
+        },
+    });
 }
 
 function finishOptimisticMessage(
@@ -637,16 +685,8 @@ function finishOptimisticMessage(
 function rollbackOptimisticMessage(context: OptimisticMessageContext) {
     unmarkMessagePending(context.threadId, context.optimisticId);
 
-    if (context.previousDetail) {
-        replaceCachedThread(context.cacheKey, context.previousDetail);
-        threadDetailFreshUntil.set(
-            context.cacheKey,
-            Date.now() + OPTIMISTIC_CACHE_TTL_MS,
-        );
-    } else {
-        threadDetailCache.delete(context.cacheKey);
-        threadDetailFreshUntil.delete(context.cacheKey);
-    }
+    removeOptimisticMessage(context);
+    threadDetailFreshUntil.delete(context.cacheKey);
 
     restoreCachedThreadLists(context.listSnapshots);
     notifyThreadCacheChanged(context.threadId);
@@ -666,9 +706,16 @@ function updateCachedThreadListsOptimistically(
 
         if (!existingItem) continue;
 
+        const optimisticItem = {
+            ...existingItem,
+            preview: text,
+            time: "agora",
+            lastContact: "agora",
+        };
         snapshots.push({
             cacheKey,
-            item: { ...existingItem },
+            item: existingItem,
+            optimisticItem,
         });
 
         threadListCache.set(cacheKey, {
@@ -676,12 +723,7 @@ function updateCachedThreadListsOptimistically(
                 ...entry.response,
                 items: entry.response.items.map((item) =>
                     item.id === itemId
-                        ? {
-                              ...item,
-                              preview: text,
-                              time: "agora",
-                              lastContact: "agora",
-                          }
+                        ? optimisticItem
                         : item,
                 ),
             },
@@ -703,8 +745,8 @@ function restoreCachedThreadLists(
             response: {
                 ...entry.response,
                 items: entry.response.items.map((item) =>
-                    item.id === snapshot.item.id
-                        ? { ...snapshot.item }
+                    item === snapshot.optimisticItem
+                        ? snapshot.item
                         : item,
                 ),
             },

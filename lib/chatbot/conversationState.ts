@@ -3,14 +3,23 @@ import { supabase } from "@/lib/supabase/client";
 
 const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
+export type ChatbotConversationTurn = {
+    message: string;
+    reply: string;
+};
+
+const MAX_HISTORY_TURNS = 10;
+
 export type ChatbotConversationState = {
     clarification_pending: boolean;
     awaiting_schedule_interest: boolean;
+    history: ChatbotConversationTurn[];
 };
 
 const EMPTY_STATE: ChatbotConversationState = {
     clarification_pending: false,
     awaiting_schedule_interest: false,
+    history: [],
 };
 
 export async function loadChatbotConversationState(
@@ -21,7 +30,7 @@ export async function loadChatbotConversationState(
     const { data, error } = await supabase
         .from("chatbot_conversation_sessions")
         .select(
-            "clarification_pending, awaiting_schedule_interest, updated_at",
+            "clarification_pending, awaiting_schedule_interest, history, updated_at",
         )
         .eq("session_key", sessionKey)
         .maybeSingle();
@@ -42,6 +51,7 @@ export async function loadChatbotConversationState(
         clarification_pending: data.clarification_pending === true,
         awaiting_schedule_interest:
             data.awaiting_schedule_interest === true,
+        history: sanitizeHistory(data.history),
     };
 }
 
@@ -60,6 +70,7 @@ export async function saveChatbotConversationState(
                 clarification_pending: state.clarification_pending,
                 awaiting_schedule_interest:
                     state.awaiting_schedule_interest,
+                history: sanitizeHistory(state.history),
                 updated_at: now,
             },
             { onConflict: "session_key" },
@@ -79,4 +90,13 @@ export async function resetChatbotConversationState(
         .eq("session_key", sessionKey);
 
     if (error) throw error;
+}
+
+function sanitizeHistory(value: unknown): ChatbotConversationTurn[] {
+    if (!Array.isArray(value)) return [];
+    return value
+        .filter((turn): turn is ChatbotConversationTurn =>
+            !!turn && typeof turn.message === "string" && typeof turn.reply === "string")
+        .slice(-MAX_HISTORY_TURNS)
+        .map(({ message, reply }) => ({ message: message.slice(0, 2000), reply: reply.slice(0, 3800) }));
 }

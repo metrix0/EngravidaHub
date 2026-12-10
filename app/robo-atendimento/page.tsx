@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { DataTable, type DataTableColumn } from "@/components/table/DataTable";
 
-type Conversation = { id: string; session_key: string | null; started_at: string; updated_at: string; stage: string; status: string; turn_count: number };
+type Conversation = { id: string; session_key: string | null; started_at: string; updated_at: string; stage: string; subject: string | null; status: string; turn_count: number };
 type NameRelation = { name: string } | { name: string }[] | null;
 type Appointment = { id: string; patient_name: string | null; patient_phone: string | null; starts_at: string; status: string; units: NameRelation; doctors: NameRelation };
 type Turn = { id: number; created_at: string; message: string; reply: string; action: string; options: { id: string; label: string }[] };
@@ -21,7 +21,6 @@ const formatDate = (value: string) => new Date(value).toLocaleString("pt-BR", { 
 const phone = (row: Conversation) => row.session_key?.replace(/^whatsapp:/, "") || "Não identificado";
 const relationName = (value: NameRelation) => (Array.isArray(value) ? value[0]?.name : value?.name) ?? "—";
 const statusLabel: Record<string, string> = { active: "Sem encerramento", handoff: "Encaminhada", ended: "Encerrada" };
-const stageLabel: Record<string, string> = { menu: "Menu", infertilidade: "Infertilidade", congelamento: "Congelamento" };
 const appointmentStatus: Record<string, string> = { scheduled: "Agendado", cancelled: "Cancelado", canceled: "Cancelado", completed: "Realizado", confirmed: "Confirmado", no_show: "Não compareceu" };
 
 export default function RoboAtendimentoPage() {
@@ -73,7 +72,7 @@ export default function RoboAtendimentoPage() {
     const conversationColumns: DataTableColumn<Conversation>[] = [
         { id: "phone", label: "Contato", width: "22%", render: phone },
         { id: "date", label: "Última interação", width: "24%", render: (row) => formatDate(row.updated_at) },
-        { id: "stage", label: "Assunto", width: "19%", render: (row) => stageLabel[row.stage] ?? row.stage },
+        { id: "subject", label: "Assunto", width: "19%", render: (row) => row.subject ?? "Sem assunto" },
         { id: "status", label: "Status", width: "25%", render: (row) => <Badge value={row.status === "ended" ? "resolvida" : row.status === "handoff" ? "parcial" : "active"} label={statusLabel[row.status] ?? row.status} /> },
         { id: "turns", label: "Interações", width: "10%", align: "right", render: (row) => row.turn_count },
     ];

@@ -1,6 +1,7 @@
 // app/api/mensagem-ativa/route.ts
 
 import { NextResponse } from "next/server";
+import { z } from "zod";
 
 import { requireActiveMessageAccess } from "@/lib/active-messages/access";
 import { SYNTHETIC_ACTIVE_MESSAGE_SEND_ID } from "@/lib/active-messages/history";
@@ -92,7 +93,11 @@ export async function GET(request: Request) {
     }
 
     try {
-        if (new URL(request.url).searchParams.get("refresh") === "1") {
+        const params = new URL(request.url).searchParams;
+        if (params.get("scope") === "history") {
+            return NextResponse.json({ history: await loadHistoryOnly() }, { headers: NO_CACHE_HEADERS });
+        }
+        if (params.get("refresh") === "1") {
             pageCache = null;
         }
         const response = await loadActiveMessagesPage();
@@ -110,6 +115,62 @@ export async function GET(request: Request) {
             },
             { status: 500, headers: NO_CACHE_HEADERS },
         );
+    }
+}
+
+const recipientQuerySchema = z.object({
+    mode: z.enum(["page", "selection", "intersection", "import"]).default("page"),
+    page: z.number().int().positive().max(1000000).default(1),
+    filters: z.object({
+        search: z.string().optional(),
+        stages: z.array(z.string()).optional(),
+        tunnels: z.array(z.string()).optional(),
+        origins: z.array(z.string()).optional(),
+        closing_tags: z.array(z.string()).optional(),
+        windows: z.array(z.enum(["open", "expired"])).optional(),
+        active_sends: z.array(z.enum(["sent", "never"])).optional(),
+        date_start: z.iso.date().nullable().optional(),
+        date_end: z.iso.date().nullable().optional(),
+        requested_id: z.string().optional(),
+        requested_phone: z.string().optional(),
+    }).default({}),
+    include_options: z.boolean().default(false),
+    selected_ids: z.array(z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)).max(10000).default([]),
+});
+
+export async function POST(request: Request) {
+    const access = await requireActiveMessageAccess();
+    if (access.ok === false) {
+        return NextResponse.json({ error: access.error }, { status: access.status, headers: NO_CACHE_HEADERS });
+    }
+    const parsed = recipientQuerySchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+        return NextResponse.json({ error: "Filtros de destinatários inválidos" }, { status: 400, headers: NO_CACHE_HEADERS });
+    }
+    const query = parsed.data;
+    try {
+        const [result, stages] = await Promise.all([
+            supabase.rpc("get_active_message_recipient_page", {
+                p_filters: query.filters,
+                p_page: query.page,
+                p_mode: query.mode,
+                p_include_options: query.include_options,
+                p_selected_ids: query.selected_ids,
+            }),
+            query.mode === "page" && query.include_options ? loadStages() : Promise.resolve(null),
+        ]);
+        if (result.error) throw new Error(result.error.message);
+        return NextResponse.json({
+            ...result.data,
+            ...(stages ? {
+                stages,
+                templates: ACTIVE_MESSAGE_TEMPLATES,
+                template_senders: getActiveMessageTemplateSenderOptions(),
+            } : {}),
+        }, { headers: NO_CACHE_HEADERS });
+    } catch (error) {
+        console.error("[mensagem-ativa] recipients failed", error);
+        return NextResponse.json({ error: "Não foi possível carregar os destinatários" }, { status: 500, headers: NO_CACHE_HEADERS });
     }
 }
 
@@ -143,8 +204,7 @@ async function loadActiveMessagesPage() {
 async function buildActiveMessagesPage(): Promise<ActiveMessagesPageResponse> {
         const [
             clientsResult,
-            stagesResult,
-            funnelsResult,
+            stages,
             threadsResult,
             historyResult,
         ] =
@@ -164,46 +224,17 @@ async function buildActiveMessagesPage(): Promise<ActiveMessagesPageResponse> {
                         last_active_message_sent_at
                     `)
                     .order("last_interaction_at", { ascending: false }),
-                supabase
-                    .from("funnel_stages")
-                    .select("id, funnel_id, name, position, color")
-                    .order("position", { ascending: true }),
-                supabase
-                    .from("funnels")
-                    .select("id, name")
-                    .order("name", { ascending: true }),
+                loadStages(),
                 supabase
                     .from("thread")
                     .select("client_id, last_client_message_at")
                     .not("client_id", "is", null)
                     .not("last_client_message_at", "is", null),
-                supabase
-                    .from("active_message_sends")
-                    .select(`
-                        id,
-                        template_id,
-                        template_name,
-                        requested_count,
-                        sent_count,
-                        failed_count,
-                        normal_message_count,
-                        template_message_count,
-                        status,
-                        created_by_name,
-                        created_at,
-                        completed_at,
-                        client_ids,
-                        results
-                    `)
-                    .neq("id", SYNTHETIC_ACTIVE_MESSAGE_SEND_ID)
-                    .order("created_at", { ascending: false })
-                    .limit(50),
+                loadHistoryRows(),
             ]);
 
         const firstError = [
             clientsResult.error,
-            stagesResult.error,
-            funnelsResult.error,
             threadsResult.error,
             historyResult.error,
         ].find(Boolean);
@@ -265,18 +296,6 @@ async function buildActiveMessagesPage(): Promise<ActiveMessagesPageResponse> {
             }
         }
 
-        const funnelNameById = new Map(
-            (funnelsResult.data ?? []).map((funnel) => [
-                funnel.id,
-                funnel.name ?? null,
-            ]),
-        );
-        const stages: ActiveMessageFunnelStage[] = (
-            stagesResult.data ?? []
-        ).map((stage) => ({
-            ...stage,
-            funnel_name: funnelNameById.get(stage.funnel_id) ?? null,
-        }));
         const windowReferenceTime = Date.now();
         const clients: ActiveMessageClient[] = clientRows.map((client) => ({
             id: client.id,
@@ -310,7 +329,118 @@ async function buildActiveMessagesPage(): Promise<ActiveMessagesPageResponse> {
             first.id.localeCompare(second.id),
         );
 
-        const history: ActiveMessageSendHistory[] = historyRows.map((item) => {
+        const history = buildHistory(historyRows, metricsBySendId, recipientDetailsByKey, clientById);
+
+        const response: ActiveMessagesPageResponse = {
+            templates: ACTIVE_MESSAGE_TEMPLATES,
+            template_senders: getActiveMessageTemplateSenderOptions(),
+            clients,
+            stages,
+            history,
+        };
+
+        return response;
+}
+
+async function loadStages(): Promise<ActiveMessageFunnelStage[]> {
+    const [stagesResult, funnelsResult] = await Promise.all([
+                supabase
+                    .from("funnel_stages")
+                    .select("id, funnel_id, name, position, color")
+                    .order("position", { ascending: true }),
+                supabase
+                    .from("funnels")
+                    .select("id, name")
+                    .order("name", { ascending: true }),
+    ]);
+    if (stagesResult.error) throw stagesResult.error;
+    if (funnelsResult.error) throw funnelsResult.error;
+        const funnelNameById = new Map(
+            (funnelsResult.data ?? []).map((funnel) => [
+                funnel.id,
+                funnel.name ?? null,
+            ]),
+        );
+        const stages: ActiveMessageFunnelStage[] = (
+            stagesResult.data ?? []
+        ).map((stage) => ({
+            ...stage,
+            funnel_name: funnelNameById.get(stage.funnel_id) ?? null,
+        }));
+    return stages;
+}
+
+function loadHistoryRows() {
+    return supabase
+                    .from("active_message_sends")
+                    .select(`
+                        id,
+                        template_id,
+                        template_name,
+                        requested_count,
+                        sent_count,
+                        failed_count,
+                        normal_message_count,
+                        template_message_count,
+                        status,
+                        created_by_name,
+                        created_at,
+                        completed_at,
+                        client_ids,
+                        results
+                    `)
+                    .neq("id", SYNTHETIC_ACTIVE_MESSAGE_SEND_ID)
+                    .order("created_at", { ascending: false })
+                    .limit(50);
+}
+
+type HistoryClientRow = Pick<ClientApiRow, "id" | "name" | "phone">;
+type HistoryRows = NonNullable<Awaited<ReturnType<typeof loadHistoryRows>>["data"]>;
+
+async function loadHistoryOnly() {
+    const result = await loadHistoryRows();
+    if (result.error) throw result.error;
+    const historyRows = result.data ?? [];
+    const sendIds = historyRows.map((item) => item.id);
+    const fallbackIds = new Set<string>();
+    for (const row of historyRows) {
+        const stored = parseStoredRecipientResults(row.results);
+        if (stored.length === 0) {
+            for (const id of parseClientIds(row.client_ids)) fallbackIds.add(id);
+        } else {
+            for (const recipient of stored) {
+                if (!recipient.client_name || !recipient.phone) fallbackIds.add(recipient.client_id);
+            }
+        }
+    }
+    const ids = [...fallbackIds];
+    const loadClients = async () => {
+        const clients = new Map<string, HistoryClientRow>();
+        for (let offset = 0; offset < ids.length; offset += 200) {
+            const { data, error } = await supabase
+                .from("clients")
+                .select("id, name, phone")
+                .in("id", ids.slice(offset, offset + 200));
+            if (error) throw error;
+            for (const client of data ?? []) clients.set(client.id, client);
+        }
+        return clients;
+    };
+    const [metricsBySendId, recipientDetailsByKey, clientById] = await Promise.all([
+        loadHistoryMetrics(sendIds),
+        loadRecipientDetails(sendIds),
+        loadClients(),
+    ]);
+    return buildHistory(historyRows, metricsBySendId, recipientDetailsByKey, clientById);
+}
+
+function buildHistory(
+    historyRows: HistoryRows,
+    metricsBySendId: Awaited<ReturnType<typeof loadHistoryMetrics>>,
+    recipientDetailsByKey: Awaited<ReturnType<typeof loadRecipientDetails>>,
+    clientById: Map<string, HistoryClientRow>,
+): ActiveMessageSendHistory[] {
+    return historyRows.map((item) => {
             const metrics = metricsBySendId.get(item.id);
 
             return {
@@ -337,16 +467,6 @@ async function buildActiveMessagesPage(): Promise<ActiveMessagesPageResponse> {
                 }),
             } as ActiveMessageSendHistory;
         });
-
-        const response: ActiveMessagesPageResponse = {
-            templates: ACTIVE_MESSAGE_TEMPLATES,
-            template_senders: getActiveMessageTemplateSenderOptions(),
-            clients,
-            stages,
-            history,
-        };
-
-        return response;
 }
 
 async function loadHistoryMetrics(sendIds: string[]) {
@@ -411,7 +531,7 @@ function buildHistoryRecipients({
     sendId: string;
     results: unknown;
     clientIds: unknown;
-    clientById: Map<string, ClientApiRow>;
+    clientById: Map<string, HistoryClientRow>;
     recipientDetailsByKey: Map<string, RecipientDetailRow>;
 }): ActiveMessageHistoryRecipient[] {
     const storedResults = parseStoredRecipientResults(results);

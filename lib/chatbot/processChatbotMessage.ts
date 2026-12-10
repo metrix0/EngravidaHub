@@ -11,6 +11,7 @@ import {
     loadChatbotConversationState,
     resetChatbotConversationState,
     saveChatbotConversationState,
+    type ChatbotConversationState,
 } from "@/lib/chatbot/conversationState";
 import {
     handleChatbotScheduling,
@@ -53,13 +54,15 @@ export async function processChatbotMessage({
             ]);
         }
 
-        const response = await routeOutOfHoursChatbot({
-            message: "menu",
-            stage,
-            signal,
-        });
-
-        return buildInitialPromptResponse(response);
+        const response = buildInitialPromptResponse(buildChatbotReply({
+            action: "reply",
+            route: "deterministic",
+            stage: "menu",
+            reply: INITIAL_PROMPT_MESSAGE,
+            options: [],
+        }));
+        await rememberTurn(sessionKey, { ...conversationState, history: [] }, "Início da conversa", response);
+        return response;
     }
 
     if (isEndConversationRequest(message)) {
@@ -72,55 +75,27 @@ export async function processChatbotMessage({
         return buildEndConversationResponse(stage);
     }
 
-    if (conversationState.awaiting_schedule_interest) {
-        if (isPositiveScheduleResponse(message)) {
-            await saveChatbotConversationState(sessionKey, {
-                clarification_pending: false,
-                awaiting_schedule_interest: false,
-            });
-
-            if (!sessionKey) {
-                return buildChatbotReply({
-                    action: "queue_human",
-                    route: "deterministic",
-                    stage,
-                    reply:
-                        "Não consegui identificar seu contato para manter o agendamento com segurança. Vou encaminhar para nosso time concluir com você.",
-                    options: [],
-                });
-            }
-
-            return startChatbotScheduling({
-                sessionKey,
-                phone: normalizePhoneIdentity(phone),
-                topicStage: stage,
-            });
-        }
-
-        if (isNegativeScheduleResponse(message)) {
-            await saveChatbotConversationState(sessionKey, {
-                clarification_pending: false,
-                awaiting_schedule_interest: false,
-            });
-            return buildScheduleDeclinedResponse(stage);
-        }
-
-        await saveChatbotConversationState(sessionKey, {
-            clarification_pending: false,
-            awaiting_schedule_interest: false,
-        });
-    }
-
     if (sessionKey && (await hasActiveChatbotSchedulingSession(sessionKey))) {
-        const schedulingResponse = await handleChatbotScheduling({
-            sessionKey,
-            message,
-        });
+        const schedulingResponse = await handleChatbotScheduling({ sessionKey, message });
         if (schedulingResponse) return schedulingResponse;
     }
 
-    if (isSchedulingIntent(message)) {
+    const legacyScheduleConfirmation = message.trim() === "common:schedule" ||
+        (conversationState.awaiting_schedule_interest && !conversationState.history.length &&
+            /^(sim|sim quero|quero|tenho interesse|tenho sim|pode ser|claro|gostaria|vamos|bora|quero agendar|quero marcar)$/.test(normalizeMessage(message)));
+    const response: OutOfHoursChatbotReply = legacyScheduleConfirmation
+        ? { ...buildChatbotReply({ action: "reply", route: "deterministic", stage, reply: "", options: [] }), schedule_requested: true }
+        : await routeOutOfHoursChatbot({
+            message,
+            stage,
+            history: conversationState.history,
+            allowScheduling: true,
+            signal,
+        });
+
+    if (response.schedule_requested) {
         await saveChatbotConversationState(sessionKey, {
+            ...conversationState,
             clarification_pending: false,
             awaiting_schedule_interest: false,
         });
@@ -129,62 +104,50 @@ export async function processChatbotMessage({
             return buildChatbotReply({
                 action: "queue_human",
                 route: "deterministic",
-                stage,
-                reply:
-                    "Não consegui identificar seu contato para manter o agendamento com segurança. Vou encaminhar para nosso time concluir com você.",
+                stage: response.stage,
+                reply: "Não consegui identificar seu contato para manter o agendamento com segurança. Vou encaminhar para nosso time concluir com você.",
                 options: [],
             });
         }
 
-        return startChatbotScheduling({
+        return { ...await startChatbotScheduling({
             sessionKey,
             phone: normalizePhoneIdentity(phone),
-            topicStage: stage,
-        });
+            topicStage: response.stage,
+        }), subject: response.subject };
     }
 
-    const response = await routeOutOfHoursChatbot({
-        message: normalizeMessageForRouting(message, stage),
-        stage,
-        signal,
-    });
-
-    if (
-        response.action === "queue_human" &&
-        response.route !== "deterministic"
-    ) {
-        if (response.handoff_reason === "technical") {
-            await saveChatbotConversationState(sessionKey, {
-                clarification_pending: false,
-                awaiting_schedule_interest: false,
-            });
-            return response.ai_used ? addAiEmoji(response) : response;
+    if (response.action === "queue_human") {
+        if (response.handoff_reason === "unclear") {
+            if (!conversationState.clarification_pending) {
+                const clarification = { ...buildClarificationResponse(response.stage, response.ai_used ? response.reply : undefined), subject: response.subject };
+                await rememberTurn(sessionKey, conversationState, message, clarification, true);
+                return clarification;
+            }
+            await resetChatbotConversationState(sessionKey);
+            return { ...buildUnresolvedHandoffResponse(response.stage), subject: response.subject };
         }
-
-        if (conversationState.clarification_pending) {
-            await saveChatbotConversationState(sessionKey, {
-                clarification_pending: false,
-                awaiting_schedule_interest: false,
-            });
-            return buildUnresolvedHandoffResponse(stage);
-        }
-
-        await saveChatbotConversationState(sessionKey, {
-            clarification_pending: true,
-            awaiting_schedule_interest: false,
-        });
-        return buildClarificationResponse(stage);
+        await resetChatbotConversationState(sessionKey);
+        return response.ai_used ? addAiEmoji(response) : response;
     }
 
-    const awaitingScheduleInterest = /tem interesse em agendar uma consulta\?/iu.test(
-        response.reply,
-    );
+    const finalResponse = response.ai_used ? addAiEmoji(response) : response;
+    await rememberTurn(sessionKey, conversationState, message, finalResponse);
+    return finalResponse;
+}
+
+async function rememberTurn(
+    sessionKey: string | null | undefined,
+    state: ChatbotConversationState,
+    message: string,
+    response: OutOfHoursChatbotReply,
+    clarificationPending = false,
+) {
     await saveChatbotConversationState(sessionKey, {
-        clarification_pending: false,
-        awaiting_schedule_interest: awaitingScheduleInterest,
+        clarification_pending: clarificationPending,
+        awaiting_schedule_interest: response.awaiting_schedule_interest === true,
+        history: [...state.history, { message, reply: response.reply }],
     });
-
-    return response.ai_used ? addAiEmoji(response) : response;
 }
 
 export function buildChatbotSessionKey(phone: string | null | undefined) {
@@ -206,12 +169,12 @@ function buildInitialPromptResponse<
     };
 }
 
-function buildClarificationResponse(stage: ChatbotStage) {
+function buildClarificationResponse(stage: ChatbotStage, reply?: string) {
     return buildChatbotReply({
         action: "reply",
         route: "fallback",
         stage,
-        reply: "Não entendi bem. Você pode me explicar de outra forma?",
+        reply: reply ?? "Não entendi bem. Você pode me explicar de outra forma?",
         options: [],
     });
 }
@@ -224,22 +187,6 @@ function buildUnresolvedHandoffResponse(stage: ChatbotStage) {
         reply:
             "Ainda não consegui entender sua dúvida com segurança. Vou encaminhar sua conversa para nosso time continuar o atendimento assim que estiver disponível.",
         options: [],
-    });
-}
-
-function buildScheduleDeclinedResponse(stage: ChatbotStage) {
-    return buildChatbotReply({
-        action: "show_menu",
-        route: "deterministic",
-        stage,
-        reply: "Tudo bem 😊 Se quiser, posso tirar outra dúvida.",
-        options:
-            stage === "menu"
-                ? [{ id: "common:menu", label: "Voltar ao menu" }]
-                : [
-                      { id: "common:other", label: "Outra dúvida" },
-                      { id: "common:menu", label: "Voltar ao menu" },
-                  ],
     });
 }
 
@@ -264,34 +211,6 @@ function buildEndConversationResponse(stage: ChatbotStage) {
     };
 }
 
-function stripHandoffMessage(reply: string) {
-    return reply
-        .replace(
-            /\n\nVou encaminhar sua conversa para nosso time continuar o atendimento assim que estiver disponível\.?$/i,
-            "",
-        )
-        .replace(
-            /\n\nNosso time continuará o atendimento assim que estiver disponível\.?$/i,
-            "",
-        )
-        .trim();
-}
-
-function normalizeMessageForRouting(message: string, stage: ChatbotStage) {
-    const normalized = normalizeMessage(message);
-
-    if (
-        stage === "infertilidade" &&
-        /^(nao sei|nao sei ainda|ainda nao sei|nao sabemos|nao sabemos ainda|ainda nao sabemos|nao conheco|nao conheco a causa|nao conhecemos|nao conhecemos a causa)$/.test(
-            normalized,
-        )
-    ) {
-        return "Ainda não sei";
-    }
-
-    return message;
-}
-
 function addAiEmoji<T extends { reply: string; blip_message: { content: string } }>(
     response: T,
 ) {
@@ -307,30 +226,6 @@ function addAiEmoji<T extends { reply: string; blip_message: { content: string }
             content: reply,
         },
     };
-}
-
-function isPositiveScheduleResponse(message: string) {
-    const normalized = normalizeMessage(message);
-    return /^(sim|sim quero|quero|tenho interesse|tenho sim|pode ser|claro|gostaria|vamos|bora|quero agendar|quero marcar)$/.test(
-        normalized,
-    );
-}
-
-function isNegativeScheduleResponse(message: string) {
-    const normalized = normalizeMessage(message);
-    return /^(nao|acho que nao|agora nao|nao agora|nao quero|nao tenho interesse|sem interesse|prefiro nao|talvez depois|melhor nao)$/.test(
-        normalized,
-    );
-}
-
-function isSchedulingIntent(message: string) {
-    const normalized = normalizeMessage(message);
-    return (
-        normalized === "common schedule" ||
-        /\b(agendar|agendamento|marcar horario|marcar consulta|quero agendar|quero marcar)\b/.test(
-            normalized,
-        )
-    );
 }
 
 function isEndConversationRequest(message: string) {

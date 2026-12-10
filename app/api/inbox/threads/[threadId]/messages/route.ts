@@ -20,11 +20,11 @@ import {
 } from "@/lib/zernio/client";
 import type { InboxItemType } from "@/types/inbox";
 import { runInboxSendRequest, pendingInboxSendResponse } from "@/lib/inbox/sendRequest";
+import { getInboxReplyState } from "@/lib/inbox/replyWindow";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ATTACHMENT_BUCKET = "inbox-attachments";
 const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 const ATTACHMENT_URL_TTL_SECONDS = 24 * 60 * 60;
@@ -216,23 +216,30 @@ export async function POST(
         attendant_name: attendant.name,
     });
 
+    // Resolve eligibility while the ledger claims the submission. Provider I/O still starts after the claim.
+    const threadLookup = attendant.is_online
+        ? resolveThread({ itemId, itemType, attendantId: attendant.id }).catch((error: unknown) => {
+              log("Failed to look up selected thread", serializeError(error));
+              return { ok: false as const, status: 500, error: "Não foi possível verificar a conversa." };
+          })
+        : Promise.resolve({ ok: false as const, status: 403, error: "O atendente precisa estar ativo e online." });
+
     return runInboxSendRequest({
         submissionId, attendantId: attendant.id, itemId, itemType,
         fingerprintInput: { action, text, attachment },
         execute: (checkpoint) => executeSend({
-            attendant, itemId, itemType, action, text, attachment, body,
+            attendant, threadLookup, action, text, attachment, body,
             debug, startedAt, requestId, log, submissionId, checkpoint,
         }),
     });
 }
 
 async function executeSend({
-    attendant, itemId, itemType, action, text, attachment, body, debug,
+    attendant, threadLookup, action, text, attachment, body, debug,
     startedAt, requestId, log, submissionId, checkpoint,
 }: {
     attendant: NonNullable<Awaited<ReturnType<typeof getCurrentAttendantFromRequest>>["attendant"]>;
-    itemId: string;
-    itemType: InboxItemType;
+    threadLookup: ReturnType<typeof resolveThread>;
     action: SendAction;
     text: string;
     attachment: AttachmentInput | null;
@@ -244,15 +251,7 @@ async function executeSend({
     submissionId: string | null;
     checkpoint: (threadId: string, reopened: boolean, expected: number, externalIds: string[]) => Promise<void>;
 }) {
-    if (!attendant.is_online) {
-        return errorResponse(403, "O atendente precisa estar ativo e online.", debug, startedAt);
-    }
-    log("Resolving selected thread/conversation");
-    const threadResult = await resolveThread({
-        itemId,
-        itemType,
-        attendantId: attendant.id,
-    });
+    const threadResult = await threadLookup;
 
     if (!threadResult.ok) {
         log("Failed to resolve selected thread", {
@@ -356,10 +355,8 @@ async function executeSend({
         ? new Date(thread.last_client_message_at).getTime()
         : 0;
     const windowAgeMs = lastClientMessageAt ? Date.now() - lastClientMessageAt : null;
-    const localWindowOpen =
-        lastClientMessageAt > 0 &&
-        windowAgeMs !== null &&
-        windowAgeMs <= RESPONSE_WINDOW_MS;
+    const replyState = getInboxReplyState(thread.last_client_message_at ?? null, isZernioThread);
+    const localWindowOpen = replyState.canReply;
     const bypassed =
         TEST_MODE && BYPASS_LOCAL_WINDOW_IN_TEST_MODE && !localWindowOpen;
 
@@ -370,12 +367,12 @@ async function executeSend({
         bypassed,
     };
 
-    log("Local 24-hour window check", debug.local_window);
+    log("Local response window check", { ...debug.local_window, human_agent: replyState.humanAgent });
 
     if (!localWindowOpen && !bypassed) {
         return errorResponse(
             409,
-            "The 24-hour response window has expired",
+            isZernioThread ? "The 7-day response window has expired" : "The 24-hour response window has expired",
             debug,
             startedAt,
         );
@@ -467,6 +464,7 @@ async function executeSend({
         : recipientNumber;
     let providerSentAt = new Date().toISOString();
     let persistedText = text;
+    let providerCheckpoint: Promise<void> | null = null;
     const splitZernioMessages: Array<{
         text: string;
         id: string;
@@ -499,6 +497,7 @@ async function executeSend({
                 const zernioMessage = await sendZernioInboxMessage({
                     conversationId: zernioConversationId,
                     accountId: zernioAccountId,
+                    humanAgent: replyState.humanAgent,
                     attachmentUrl: signedData.signedUrl,
                     attachmentType: getZernioAttachmentType(
                         attachment.mimeType,
@@ -542,6 +541,7 @@ async function executeSend({
                     const zernioMessage = await sendZernioInboxMessage({
                         conversationId: zernioConversationId,
                         accountId: zernioAccountId,
+                        humanAgent: replyState.humanAgent,
                         message: part,
                     });
 
@@ -619,6 +619,7 @@ async function executeSend({
             const zernioMessage = await sendZernioInboxMessage({
                 conversationId: zernioConversationId,
                 accountId: zernioAccountId,
+                humanAgent: replyState.humanAgent,
                 message: messageParts[0] ?? text,
             });
 
@@ -672,7 +673,7 @@ async function executeSend({
         }
 
         debug.recipient_identity = providerRecipient;
-        if (isZernioThread) await checkpoint(thread.id, reopened, 1, [providerExternalId]);
+        if (isZernioThread) providerCheckpoint = checkpoint(thread.id, reopened, 1, [providerExternalId]);
     } catch (error) {
         if (error instanceof BlipApiError || error instanceof BlipConfigurationError) {
             debug.blip = error.debug;
@@ -733,17 +734,18 @@ async function executeSend({
     }
 
     log("Persisting the accepted outbound message in local history");
-    const persistenceResult = await persistSentMessage({
-        thread,
-        attendantName: attendant.name,
-        text: persistedText,
-        sentAt: providerSentAt,
-        externalId: providerExternalId,
-        externalContactId: isZernioThread
-            ? null
-            : providerRecipient,
-        externalThreadId: isZernioThread ? zernioConversationId : null,
-    });
+    const [persistenceResult] = await Promise.all([
+        persistSentMessage({
+            thread,
+            attendantName: attendant.name,
+            text: persistedText,
+            sentAt: providerSentAt,
+            externalId: providerExternalId,
+            externalContactId: isZernioThread ? null : providerRecipient,
+            externalThreadId: isZernioThread ? zernioConversationId : null,
+        }),
+        providerCheckpoint,
+    ]);
 
     if (!persistenceResult.ok) {
         console.error(
@@ -770,6 +772,7 @@ async function executeSend({
                 reopened,
                 persisted: false,
                 provider: debug.transport,
+                provider_external_id: providerExternalId,
                 provider_message_id: providerMessageId,
                 ...(blipMessage
                     ? { blip_message_id: blipMessage.id }

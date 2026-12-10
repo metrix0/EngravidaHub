@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Bar, ComposedChart, Line, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Card, Skeleton } from "@/components";
+import { Card, DropdownSelect, Skeleton } from "@/components";
 
 type BookingRow = {
     booking_month: string;
@@ -17,6 +17,7 @@ type BookingRow = {
     revenue30: number;
 };
 type BookingData = { cutoff: string; rows: BookingRow[] };
+type MonthResult = { key: string; data: BookingData | null };
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const compact = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", notation: "compact", maximumFractionDigits: 1 });
@@ -61,11 +62,39 @@ function historyQuery(queryKey: string) {
     return params.toString();
 }
 
+function bookingMonthOptions(today: string) {
+    const [year, month] = today.split("-").map(Number);
+    const formatter = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
+    return [
+        { value: "", label: "Período do filtro" },
+        ...Array.from({ length: 13 }, (_, index) => {
+            const date = new Date(Date.UTC(year, month - 1 - index, 1));
+            const label = formatter.format(date);
+            return { value: date.toISOString().slice(0, 7), label: label.charAt(0).toUpperCase() + label.slice(1) };
+        }),
+    ];
+}
+
+function bookingMonthQuery(queryKey: string, month: string, today: string) {
+    const params = new URLSearchParams(queryKey);
+    const [year, monthNumber] = month.split("-").map(Number);
+    const end = new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+    params.delete("days");
+    params.set("start_date", month + "-01");
+    params.set("end_date", end > today ? today : end);
+    return params.toString();
+}
+
 export default function BookingRevenueCards({ queryKey }: { queryKey: string }) {
     const [data, setData] = useState<BookingData | null>(null);
     const [failed, setFailed] = useState(false);
     const [history, setHistory] = useState<BookingData | null>(null);
     const [historyFailed, setHistoryFailed] = useState(false);
+    const [selectedMonth, setSelectedMonth] = useState("");
+    const [today] = useState(() => new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10));
+    const [monthResult, setMonthResult] = useState<MonthResult | null>(null);
+    const monthKey = selectedMonth ? bookingMonthQuery(queryKey, selectedMonth, today) : queryKey;
+    const monthOptions = bookingMonthOptions(today);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -95,9 +124,29 @@ export default function BookingRevenueCards({ queryKey }: { queryKey: string }) 
         return () => controller.abort();
     }, [queryKey]);
 
+    useEffect(() => {
+        if (monthKey === queryKey) return;
+        const controller = new AbortController();
+        const load = async () => {
+            try {
+                const response = await fetch("/api/dashboard/financeiro/booking-revenue?" + monthKey, { cache: "no-store", signal: controller.signal });
+                if (!response.ok) throw new Error("booking revenue");
+                const result = await response.json() as BookingData;
+                if (!controller.signal.aborted) setMonthResult({ key: monthKey, data: result });
+            } catch {
+                if (!controller.signal.aborted) setMonthResult({ key: monthKey, data: null });
+            }
+        };
+        void load();
+        return () => controller.abort();
+    }, [monthKey, queryKey]);
+
+    const tableData = monthKey === queryKey ? data : monthResult?.key === monthKey ? monthResult.data : null;
+    const tableFailed = monthKey === queryKey ? failed : monthResult?.key === monthKey && !monthResult.data;
+
     const months = useMemo(() => {
         const grouped = new Map<string, BookingRow[]>();
-        for (const row of data?.rows ?? []) {
+        for (const row of tableData?.rows ?? []) {
             const rows = grouped.get(row.booking_month) ?? [];
             rows.push(row);
             grouped.set(row.booking_month, rows);
@@ -107,7 +156,7 @@ export default function BookingRevenueCards({ queryKey }: { queryKey: string }) 
             rows: [...rows].sort((a, b) => (b.investment ?? -1) - (a.investment ?? -1) || b.patients - a.patients),
             total: totals(rows),
         }));
-    }, [data]);
+    }, [tableData]);
 
     if (!data) return <Card className="mb-5 min-w-0">
         <h3 className="mb-4 text-lg font-bold text-slate-900">Retorno por mês de agendamento</h3>
@@ -156,8 +205,21 @@ export default function BookingRevenueCards({ queryKey }: { queryKey: string }) 
             ) : <p className="py-8 text-center text-sm text-slate-500">{historyFailed ? "Não foi possível carregar o histórico." : "Nenhum agendamento ou investimento no período."}</p>}
         </Card>
         <Card className="min-w-0">
-            <h3 className="mb-4 text-lg font-bold text-slate-900">Retorno por mês de agendamento</h3>
-            {!tableHasInvestment && <p className="mb-3 text-xs text-slate-500">Investimento indisponível ou não comparável com os filtros selecionados.</p>}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-lg font-bold text-slate-900">Retorno por mês de agendamento</h3>
+                <DropdownSelect
+                    value={selectedMonth}
+                    onChange={(value) => {
+                        if (value === selectedMonth) return;
+                        setMonthResult(null);
+                        setSelectedMonth(value);
+                    }}
+                    options={monthOptions}
+                    widthClassName="w-full sm:w-[240px]"
+                    dynamic
+                />
+            </div>
+            {tableData && !tableHasInvestment && <p className="mb-3 text-xs text-slate-500">Investimento indisponível ou não comparável com os filtros selecionados.</p>}
             {months.map(({ month, rows, total }) => <section key={month} className="mb-5 last:mb-0">
                 {months.length > 1 && <h4 className="mb-2 text-sm font-semibold text-slate-800">{monthLabel(month)}</h4>}
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -172,7 +234,7 @@ export default function BookingRevenueCards({ queryKey }: { queryKey: string }) 
                     </table>
                 </div>
             </section>)}
-            {!months.length && <p className="py-6 text-center text-sm text-slate-500">Nenhum dado no período.</p>}
+            {!tableData ? (tableFailed ? <p className="py-6 text-center text-sm text-slate-500">Não foi possível carregar o retorno por agendamento.</p> : <Skeleton className="h-52 w-full rounded-xl" />) : !months.length && <p className="py-6 text-center text-sm text-slate-500">Nenhum dado no período.</p>}
         </Card>
     </div>;
 }
