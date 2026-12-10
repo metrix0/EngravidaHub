@@ -167,7 +167,6 @@ export default function LeadsPage() {
                     </div>
                     {loading ? <LeadsTableSkeleton columns={leadColumns} count={7} minWidth={1000} /> : <DataTable columns={leadColumns} rows={data?.rows ?? []} getRowKey={(row) => row.id} emptyMessage={emptyMessage} minWidth={1000} cardPadding={false} />}
                     {!loading && data && data.total_rows > LEADS_PAGE_SIZE && <div className="mt-4 flex justify-end"><Pagination currentPage={page} totalPages={Math.ceil(data.total_rows / LEADS_PAGE_SIZE)} onPageChange={setPage} activeTone="brand" /></div>}
-                    <p className="mt-3 text-xs text-slate-500">Datas clínicas têm precisão de dia. A correspondência é feita pelo telefone; resultados posteriores não comprovam atribuição causal.</p>
                 </Card>
             </div>
         </main>
