@@ -1,0 +1,37 @@
+// app/api/whatsapp-transfer/[token]/route.ts
+import { NextRequest, NextResponse } from "next/server";
+import { supabase } from "@/lib/supabase/client";
+import { buildWhatsAppTransferUrl, WHATSAPP_TRANSFER_TOKEN } from "@/lib/inbox/whatsappTransfer";
+
+export const dynamic = "force-dynamic";
+
+function redirect(channel?: string | null, token?: string) {
+    // Existing national WhatsApp number documented in the chatbot knowledge base.
+    const number = process.env.WHATSAPP_TRANSFER_NUMBER?.trim() || "5511949180394";
+    return NextResponse.redirect(buildWhatsAppTransferUrl(number, channel, token), {
+        status: 302,
+        headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow" },
+    });
+}
+
+export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+    const { token } = await params;
+    if (!WHATSAPP_TRANSFER_TOKEN.test(token)) return new NextResponse("Link inválido.", { status: 404 });
+    // Preview crawlers are not people opening WhatsApp.
+    const crawler = /facebookexternalhit|facebot|twitterbot|whatsapp\/|linkedinbot|bot\b|crawler|spider/i.test(request.headers.get("user-agent") ?? "");
+    const prefetch = /prefetch/i.test((request.headers.get("purpose") ?? "") + (request.headers.get("sec-purpose") ?? ""));
+    if (crawler || prefetch) return redirect();
+    try {
+        const { data, error } = await supabase.rpc("whatsapp_transfer_click", { p_token: token });
+        if (error) throw error;
+        return typeof data === "string" ? redirect(data, token) : redirect();
+    } catch {
+        // A tracking outage must not prevent the person contacting the clinic.
+        console.error("[whatsapp-transfer] redirect tracking failed");
+        return redirect();
+    }
+}
+
+export async function HEAD() {
+    return redirect();
+}

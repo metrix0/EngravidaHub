@@ -33,6 +33,8 @@ import { ChatMessageList } from "@/components/conversations/ChatMessageList";
 import { openFloatingConversation } from "@/components/conversations/FloatingConversationPanel";
 import SchedulingPanel from "@/components/inbox/SchedulingPanel";
 import TransferConversationModal from "@/components/inbox/TransferConversationModal";
+import WhatsAppTransferMatches from "@/components/inbox/WhatsAppTransferMatches";
+import { WHATSAPP_TRANSFER_COMMAND } from "@/lib/inbox/whatsappTransfer";
 import SidePanel from "@/components/layout/SidePanel";
 import { supabase } from "@/lib/supabase/client";
 
@@ -1084,6 +1086,7 @@ export default function InboxPage() {
                                     onMoveStage={handleMoveStage}
                                     onAddNote={handleAddNote}
                                     onSchedule={() => setSchedulingPanelOpen(true)}
+                                    onWhatsAppLinked={() => loadSelectedThread({ force: true })}
                                     onOpenClientProfile={() => {
                                         if (selectedClientId) openClientProfile(selectedClientId);
                                     }}
@@ -1533,7 +1536,8 @@ function ChatPanel({
     const canQuote = canReply && (conversation?.channel === "Instagram" || conversation?.channel === "Facebook");
     const quote = canQuote && selectedQuote?.itemId === itemId ? selectedQuote.text : null;
     const hasDraft = Boolean(messageText.trim() || selectedAttachment || quote);
-    const canSend = canReply && Boolean(messageText.trim() || (selectedAttachment && !quote));
+    const isWhatsAppTransferCommand = canQuote && messageText.trim().toLowerCase() === WHATSAPP_TRANSFER_COMMAND;
+    const canSend = canReply && !isWhatsAppTransferCommand && Boolean(messageText.trim() || (selectedAttachment && !quote));
 
     useEffect(() => {
         setMessageText("");
@@ -1865,6 +1869,7 @@ function ChatPanel({
                 <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
                     <textarea
                         ref={textareaRef}
+                        data-whatsapp-transfer-thread={conversation?.instagram_user_id && (conversation.channel === "Instagram" || conversation.channel === "Facebook") ? conversation.thread_id ?? undefined : undefined}
                         rows={1}
                         value={messageText}
                         disabled={!canReply}
@@ -1990,6 +1995,7 @@ function CustomerPanel({
                            onMoveStage,
                            onAddNote,
                            onSchedule,
+                           onWhatsAppLinked,
                            onOpenClientProfile,
                        }: {
     conversation: Conversation | null;
@@ -1998,6 +2004,7 @@ function CustomerPanel({
     onMoveStage: (direction: "previous" | "next") => Promise<void>;
     onAddNote: (text: string) => Promise<void>;
     onSchedule: () => void;
+    onWhatsAppLinked: () => Promise<void>;
     onOpenClientProfile: () => void;
 }) {
     const [noteText, setNoteText] = useState("");
@@ -2104,6 +2111,10 @@ function CustomerPanel({
                             <CalendarCheck size={17}/>
                             Agendar
                         </button>
+                    ) : null}
+
+                    {!clientId && conversation.instagram_user_id && conversation.thread_id && (headerChannel === "Instagram" || headerChannel === "Facebook") ? (
+                        <WhatsAppTransferMatches key={conversation.thread_id} threadId={conversation.thread_id} onLinked={onWhatsAppLinked} />
                     ) : null}
 
                     {clientId ? (
