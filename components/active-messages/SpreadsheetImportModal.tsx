@@ -27,6 +27,8 @@ import {
 } from "@/lib/active-messages/templates";
 import type { ActiveMessageClient } from "@/types/activeMessages";
 
+export type SpreadsheetImportClient = Pick<ActiveMessageClient, "id" | "name" | "phone" | "email" | "whatsapp_window_open">;
+
 const ACCEPTED_FILE_TYPES = ".csv,text/csv,application/csv";
 const MODEL_SPREADSHEET_PATH = "/modelos/mensagem-ativa-clientes.csv";
 
@@ -47,7 +49,7 @@ export type SpreadsheetImportNewClient = {
 type MatchMethod = "phone" | "email" | "name" | "similar_name";
 
 type MatchedClient = {
-    client: ActiveMessageClient;
+    client: SpreadsheetImportClient;
     method: MatchMethod;
 };
 
@@ -73,7 +75,7 @@ export type SpreadsheetImportSendPayload = {
 
 type SpreadsheetImportModalProps = {
     open: boolean;
-    clients: ActiveMessageClient[];
+    loadClients: () => Promise<SpreadsheetImportClient[]>;
     templateName: string | null;
     templateReady: boolean;
     templateCategory: ActiveMessageTemplateCategory | null;
@@ -85,7 +87,7 @@ type SpreadsheetImportModalProps = {
 
 export function SpreadsheetImportModal({
     open,
-    clients,
+    loadClients,
     templateName,
     templateReady,
     templateCategory,
@@ -237,6 +239,7 @@ export function SpreadsheetImportModal({
                 );
             }
 
+            const clients = await loadClients();
             const analysis = matchImportedPeople({ imported, clients });
             setResult({
                 ...analysis,
@@ -900,7 +903,7 @@ function matchImportedPeople({
     clients,
 }: {
     imported: ImportedPerson[];
-    clients: ActiveMessageClient[];
+    clients: SpreadsheetImportClient[];
 }): Omit<AnalysisResult, "fileNames"> {
     const phoneIndex = buildUniqueIndex(clients, (client) =>
         phoneVariants(client.phone),
@@ -969,10 +972,10 @@ function findClientMatch({
     nameEntries,
 }: {
     person: ImportedPerson;
-    phoneIndex: Map<string, ActiveMessageClient | null>;
-    emailIndex: Map<string, ActiveMessageClient | null>;
-    nameIndex: Map<string, ActiveMessageClient | null>;
-    nameEntries: Array<{ client: ActiveMessageClient; normalized: string }>;
+    phoneIndex: Map<string, SpreadsheetImportClient | null>;
+    emailIndex: Map<string, SpreadsheetImportClient | null>;
+    nameIndex: Map<string, SpreadsheetImportClient | null>;
+    nameEntries: Array<{ client: SpreadsheetImportClient; normalized: string }>;
 }): MatchedClient | null {
     for (const phone of phoneVariants(person.phone)) {
         const client = phoneIndex.get(phone);
@@ -1002,10 +1005,10 @@ function findClientMatch({
 }
 
 function buildUniqueIndex(
-    clients: ActiveMessageClient[],
-    getKeys: (client: ActiveMessageClient) => string[],
+    clients: SpreadsheetImportClient[],
+    getKeys: (client: SpreadsheetImportClient) => string[],
 ) {
-    const index = new Map<string, ActiveMessageClient | null>();
+    const index = new Map<string, SpreadsheetImportClient | null>();
 
     for (const client of clients) {
         for (const key of getKeys(client)) {
@@ -1023,14 +1026,14 @@ function buildUniqueIndex(
 
 function findUniqueSimilarName(
     importedName: string,
-    entries: Array<{ client: ActiveMessageClient; normalized: string }>,
+    entries: Array<{ client: SpreadsheetImportClient; normalized: string }>,
 ) {
     const importedTokens = importedName.split(" ").filter(Boolean);
     if (importedTokens.length < 2 || importedName.length < 8) return null;
 
     const first = importedTokens[0];
     const last = importedTokens[importedTokens.length - 1];
-    let best: { client: ActiveMessageClient; score: number } | null = null;
+    let best: { client: SpreadsheetImportClient; score: number } | null = null;
     let secondScore = 0;
 
     for (const entry of entries) {
