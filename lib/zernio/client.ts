@@ -242,18 +242,32 @@ export async function ensureZernioInboxWebhook({
     return sanitizeWebhook(response as ZernioWebhook);
 }
 
+// Typing is optional and has a much shorter deadline than message delivery.
+export async function sendZernioTypingIndicator(
+    conversationId: string,
+    accountId: string,
+    signal: AbortSignal,
+) {
+    return zernioRequest<{ success?: boolean }>(
+        `/inbox/conversations/${encodeURIComponent(conversationId)}/typing`,
+        { method: "POST", body: JSON.stringify({ accountId }), signal },
+    );
+}
+
 export async function sendZernioInboxMessage({
     conversationId,
     accountId,
     message,
     attachmentUrl,
     attachmentType,
+    humanAgent = false,
 }: {
     conversationId: string;
     accountId: string;
     message?: string;
     attachmentUrl?: string;
     attachmentType?: "image" | "video" | "audio" | "file";
+    humanAgent?: boolean;
 }) {
     const normalizedConversationId = conversationId.trim();
     const normalizedAccountId = accountId.trim();
@@ -285,6 +299,7 @@ export async function sendZernioInboxMessage({
             method: "POST",
             body: JSON.stringify({
                 accountId: normalizedAccountId,
+                ...(humanAgent ? { messagingType: "MESSAGE_TAG", messageTag: "HUMAN_AGENT" } : {}),
                 ...(normalizedMessage ? { message: normalizedMessage } : {}),
                 ...(normalizedAttachmentUrl
                     ? {
@@ -527,7 +542,7 @@ async function zernioRequest<T = Record<string, unknown>>(
         ...init,
         headers,
         cache: "no-store",
-        signal: AbortSignal.timeout(ZERNIO_REQUEST_TIMEOUT_MS),
+        signal: init.signal ?? AbortSignal.timeout(ZERNIO_REQUEST_TIMEOUT_MS),
     }).catch((error) => {
         throw new ZernioApiError(
             error instanceof Error

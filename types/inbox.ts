@@ -47,6 +47,7 @@ export type InboxThreadListItem = {
 
 export type InboxMessage = {
     id: string;
+    local_send_state?: "sending" | "accepted";
     from: "client" | "attendant";
     sender_type: InboxSenderType;
     sender_name?: string | null;

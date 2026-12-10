@@ -1,6 +1,6 @@
 // lib/inbox/sendRequest.ts
 import { createHash } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase/client";
 
 type Checkpoint = (threadId: string, reopened: boolean, expected: number, externalIds: string[]) => Promise<void>;
@@ -66,12 +66,14 @@ export async function runInboxSendRequest({
         return pendingInboxSendResponse();
     }
 
+    let recoverableThreadId: string | null = null;
     const checkpoint: Checkpoint = async (threadId, reopened, expected, externalIds) => {
         try {
             const { error } = await update({
                 thread_id: threadId, reopened, expected_parts: expected, provider_external_ids: externalIds,
             });
             if (error) console.error("[inbox-send] Could not checkpoint provider IDs", submissionId, error);
+            else if (expected > 0 && externalIds.length === expected) recoverableThreadId = threadId;
         } catch (error) {
             console.error("[inbox-send] Could not checkpoint provider IDs", submissionId, error);
         }
@@ -85,15 +87,23 @@ export async function runInboxSendRequest({
         // Debug traces contain request bodies; do not duplicate them in the ledger.
         const stored = { ...result };
         delete stored.debug;
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-            try {
-                const { error } = await update({ response: stored, response_status: response.status });
-                if (!error) break;
-                console.error("[inbox-send] Could not finalize submission", submissionId, error);
-            } catch (error) {
-                console.error("[inbox-send] Could not finalize submission", submissionId, error);
+        async function finalize() {
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+                try {
+                    const { error } = await update({ response: stored, response_status: response.status });
+                    if (!error) return;
+                    console.error("[inbox-send] Could not finalize submission", submissionId, error);
+                } catch (error) {
+                    console.error("[inbox-send] Could not finalize submission", submissionId, error);
+                }
+                if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
             }
-            if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        }
+        if (result.ok && result.persisted === true && recoverableThreadId && result.thread_id === recoverableThreadId) {
+            // A retry can recover the exact saved rows while the response is being recorded.
+            after(finalize);
+        } else {
+            await finalize();
         }
         return NextResponse.json(result, { status: response.status });
     } catch (error) {

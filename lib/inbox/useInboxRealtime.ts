@@ -49,7 +49,7 @@ export function useInboxRealtime({
     selectedThreadId: string | null;
     selectedClientId: string | null;
     onThreadChange: () => void;
-    onSelectedThreadChange: (options?: { force?: boolean }) => void;
+    onSelectedThreadChange: (options?: { force?: boolean; cacheOnly?: boolean }) => void;
 }) {
     const notificationHandlerRef = useRef<(change: InboxChangeNotification) => void>(() => {});
     const subscribedHandlerRef = useRef<() => void>(() => {});
@@ -241,6 +241,7 @@ export function useInboxRealtime({
                 }
 
                 const state = (await response.json()) as RealtimeStateResponse;
+                if (disposed || (state.unread_count === 0 && isInboxOptimisticSendPending(selectedThreadId))) return;
                 const previousVersion = selectedStateVersionRef.current;
 
                 selectedStateVersionRef.current = state.version;
@@ -250,8 +251,9 @@ export function useInboxRealtime({
                 }
 
                 if (
-                    previousVersion !== null &&
-                    previousVersion !== state.version
+                    previousVersion === null
+                        ? !notificationConnectedRef.current && state.unread_count > 0
+                        : previousVersion !== state.version
                 ) {
                     scheduleThreadRefresh();
                     scheduleSelectedRefresh({
@@ -273,10 +275,7 @@ export function useInboxRealtime({
                 event as CustomEvent<InboxThreadCacheChangedDetail>;
 
             if (customEvent.detail?.threadId === selectedThreadId) {
-                scheduleSelectedRefresh({
-                    markRead: selectedItemType === "thread",
-                    force: false,
-                });
+                onSelectedThreadChange({ cacheOnly: true });
             }
         }
 
@@ -510,6 +509,9 @@ export function useInboxRealtime({
             // finishes. Do not reuse a channel that is still being removed.
             await notificationCleanupRef.current;
             if (disposed) return;
+            // Resolve the cookie-backed session before attempting the private join.
+            await realtimeClient.realtime.setAuth();
+            if (disposed) return;
             channel = realtimeClient.channel("inbox:social", { config: { private: true } })
                 .on("broadcast", { event: "changed" }, ({ payload }) => {
                     notificationHandlerRef.current(payload as InboxChangeNotification);
@@ -523,7 +525,9 @@ export function useInboxRealtime({
                         console.warn("[inbox-realtime] notification subscription failed", status, error?.message ?? null);
                     }
                 });
-        })();
+        })().catch((error) => {
+            if (!disposed) console.warn("[inbox-realtime] notification setup failed", error);
+        });
         return () => {
             disposed = true;
             notificationConnectedRef.current = false;

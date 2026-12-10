@@ -1,5 +1,7 @@
 // app/api/inbox/message-templates/route.ts
+import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { WHATSAPP_TRANSFER_TEMPLATE_URL } from "@/lib/inbox/whatsappTransfer";
 import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 import { supabase } from "@/lib/supabase/client";
 
@@ -38,7 +40,27 @@ function writeError(error: { code?: string; message: string }) {
     return failure(error.code === "23505" ? "Já existe uma mensagem com este comando." : error.message, error.code === "23505" ? 409 : 500);
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+    const threadId = request.nextUrl.searchParams.get("threadId");
+    if (threadId !== null) {
+        const access = await getServerTabAccess("inbox");
+        if (access.ok === false) return failure(access.error, access.status);
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(threadId)) return failure("Conversa inválida.", 400);
+        const { data: template, error } = await supabase.from("inbox_message_templates")
+            .select("id,command,text").eq("command", "/whatsapp_novo").maybeSingle();
+        if (error) return failure(error.message, 500);
+        if (!template) return NextResponse.json({ templates: [] });
+        // Preserve manual edits to the ordinary template; personalize only the configured transfer URL.
+        if (template.text !== WHATSAPP_TRANSFER_TEMPLATE_URL) return NextResponse.json({ templates: [template] });
+        const { data: code, error: linkError } = await supabase.rpc("whatsapp_transfer_prepare", {
+            p_thread: threadId, p_token: randomBytes(16).toString("hex"),
+        });
+        if (linkError) return failure("Não foi possível gerar o link do WhatsApp.", 500);
+        if (typeof code !== "string") return failure("Conversa social não encontrada.", 404);
+        return NextResponse.json({ templates: [{ ...template, text: WHATSAPP_TRANSFER_TEMPLATE_URL + "/" + code }] }, {
+            headers: { "Cache-Control": "private, no-store" },
+        });
+    }
     const denied = await allowRead();
     if (denied) return denied;
 

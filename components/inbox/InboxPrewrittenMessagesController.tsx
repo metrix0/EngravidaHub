@@ -10,7 +10,7 @@ import {
     type RefObject,
 } from "react";
 import {createPortal} from "react-dom";
-import {LoaderCircle, PencilLine, Send} from "lucide-react";
+import {LoaderCircle, Send} from "lucide-react";
 import {usePathname} from "next/navigation";
 
 export type PrewrittenMessage = {
@@ -33,8 +33,10 @@ type MenuPosition = {
 
 export default function InboxPrewrittenMessagesController({
     messageListRef,
+    transferThreadId,
 }: {
     messageListRef: RefObject<HTMLDivElement | null>;
+    transferThreadId?: string | null;
 }) {
     const pathname = usePathname();
     const isInbox = pathname === "/inbox" || pathname.startsWith("/inbox/");
@@ -42,7 +44,8 @@ export default function InboxPrewrittenMessagesController({
     const [composer, setComposer] = useState<ComposerElements | null>(null);
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState("");
-    const [messages, setMessages] = useState<PrewrittenMessage[]>([]);
+    const [baseMessages, setMessages] = useState<PrewrittenMessage[]>([]);
+    const [transferTemplate, setTransferTemplate] = useState<{ threadId: string; message: PrewrittenMessage } | null>(null);
     const [messagesLoading, setMessagesLoading] = useState(true);
     const [messagesError, setMessagesError] = useState<string | null>(null);
     const [sendingMessageId, setSendingMessageId] = useState<string | null>(null);
@@ -81,6 +84,36 @@ export default function InboxPrewrittenMessagesController({
         return () => { cancelled = true; clearTimeout(id); };
     }, [isInbox]);
 
+    // Resolve only the contextual template's data; insertion and sending remain unchanged.
+    const hasTransferTemplate = baseMessages.some(message => normalize(message.command) === "/whatsapp_novo");
+    useEffect(() => {
+        if (!isInbox || !transferThreadId || !hasTransferTemplate) return;
+        const controller = new AbortController();
+        void (async () => {
+            try {
+                const response = await fetch("/api/inbox/message-templates?threadId=" + encodeURIComponent(transferThreadId), {
+                    cache: "no-store", signal: controller.signal,
+                });
+                if (!response.ok) return;
+                const body: { templates?: PrewrittenMessage[] } = await response.json();
+                const message = body.templates?.[0];
+                if (!controller.signal.aborted && message) {
+                    setTransferTemplate({ threadId: transferThreadId, message });
+                }
+            } catch (error) {
+                if (!controller.signal.aborted) console.error("[inbox] WhatsApp template loading failed", error);
+            }
+        })();
+        return () => controller.abort();
+    }, [isInbox, transferThreadId, hasTransferTemplate]);
+
+    const messages = useMemo(() => {
+        if (!transferThreadId) return baseMessages;
+        return baseMessages.flatMap(message => normalize(message.command) !== "/whatsapp_novo"
+            ? [message]
+            : transferTemplate?.threadId === transferThreadId ? [transferTemplate.message] : []);
+    }, [baseMessages, transferThreadId, transferTemplate]);
+
     const filteredMessages = useMemo(() => {
         const trimmedQuery = query.trim();
 
@@ -90,12 +123,22 @@ export default function InboxPrewrittenMessagesController({
 
         const normalizedQuery = normalize(trimmedQuery);
 
-        return messages.filter((message) => {
-            return (
-                normalize(message.command).startsWith(normalizedQuery) ||
-                normalize(message.text).includes(normalizedQuery.slice(1))
-            );
-        });
+        const exactMatches: PrewrittenMessage[] = [];
+        const commandMatches: PrewrittenMessage[] = [];
+        const textMatches: PrewrittenMessage[] = [];
+
+        for (const message of messages) {
+            const command = normalize(message.command);
+            if (command === normalizedQuery) {
+                exactMatches.push(message);
+            } else if (command.startsWith(normalizedQuery)) {
+                commandMatches.push(message);
+            } else if (normalize(message.text).includes(normalizedQuery.slice(1))) {
+                textMatches.push(message);
+            }
+        }
+
+        return [...exactMatches, ...commandMatches, ...textMatches];
     }, [query, messages]);
 
     const sendImmediately = useCallback(async (message: PrewrittenMessage) => {
@@ -143,7 +186,7 @@ export default function InboxPrewrittenMessagesController({
 
         function syncComposer() {
             const textarea = container!.querySelector<HTMLTextAreaElement>(
-                'textarea[placeholder="Responder como atendente..."], textarea[placeholder="Janela de 24h encerrada"]',
+                'textarea[placeholder="Responder como atendente..."], textarea[placeholder="Janela de 24h encerrada"], textarea[placeholder="Janela de 7 dias encerrada"]',
             );
             const shortcutButton = container!.querySelector<HTMLButtonElement>(
                 'button[title="Template"], button[title="Mensagens prontas"]',
@@ -359,23 +402,21 @@ export default function InboxPrewrittenMessagesController({
                             return (
                                 <div
                                     key={message.id}
-                                    className="flex min-w-0 items-center gap-2 rounded-xl border border-slate-200 p-2 transition-colors hover:border-slate-300"
+                                    className="relative min-w-0 rounded-xl border border-slate-200 transition-colors hover:border-slate-300"
                                 >
-                                    <p title={message.text} className="min-w-0 flex-1 truncate text-sm text-slate-600">
-                                        {message.text}
-                                    </p>
-                                    <code title={message.command} className="block max-w-[45%] shrink-0 truncate rounded-md bg-brand-soft px-2 py-1 text-xs font-bold text-brand">
-                                        {message.command}
-                                    </code>
                                     <button
                                         type="button"
                                         title="Aplicar no campo"
-                                        aria-label="Aplicar mensagem no campo"
                                         disabled={disabled}
                                         onClick={() => applyMessage(message)}
-                                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="flex min-h-[52px] w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl py-2 pl-2 pr-[52px] text-left transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50"
                                     >
-                                        <PencilLine size={14}/>
+                                        <span title={message.text} className="min-w-0 flex-1 truncate text-sm text-slate-600">
+                                            {message.text}
+                                        </span>
+                                        <code title={message.command} className="block max-w-[45%] shrink-0 truncate rounded-md bg-brand-soft px-2 py-1 text-xs font-bold text-brand">
+                                            {message.command}
+                                        </code>
                                     </button>
                                     <button
                                         type="button"
@@ -383,7 +424,7 @@ export default function InboxPrewrittenMessagesController({
                                         aria-label="Enviar mensagem imediatamente"
                                         disabled={disabled}
                                         onClick={() => void sendImmediately(message)}
-                                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-brand text-white shadow-sm transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg bg-brand text-white shadow-sm transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         {isSending ? (
                                             <LoaderCircle size={14} className="animate-spin"/>

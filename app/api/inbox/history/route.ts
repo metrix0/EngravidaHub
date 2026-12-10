@@ -80,12 +80,22 @@ export async function GET(request: Request) {
         return NextResponse.json(response);
     }
 
-    const { data: messages, error: messagesError } = await supabase
-        .from("messages")
-        .select("*")
-        .eq("conversation_id", conversation.id)
-        .order("sent_at", { ascending: true })
-        .order("sequence_index", { ascending: true });
+    const [{ data: messages, error: messagesError }, { data: olderConversation, error: olderConversationError }] = await Promise.all([
+        supabase
+            .from("messages")
+            .select("*")
+            .eq("conversation_id", conversation.id)
+            .order("sent_at", { ascending: true })
+            .order("sequence_index", { ascending: true }),
+        supabase
+            .from("conversations")
+            .select("id")
+            .eq(identityColumn, identityId)
+            .lt("started_at", conversation.started_at)
+            .order("started_at", { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+    ]);
 
     if (messagesError) {
         return NextResponse.json(
@@ -105,16 +115,6 @@ export async function GET(request: Request) {
             ),
         };
     }
-
-    const { data: olderConversation, error: olderConversationError } =
-        await supabase
-            .from("conversations")
-            .select("id")
-            .eq(identityColumn, identityId)
-            .lt("started_at", conversation.started_at)
-            .order("started_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
 
     if (olderConversationError) {
         return NextResponse.json(
