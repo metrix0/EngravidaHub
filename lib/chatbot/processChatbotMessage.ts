@@ -166,14 +166,14 @@ export async function processChatbotMessage({
                 clarification_pending: false,
                 awaiting_schedule_interest: false,
             });
-            return buildUnresolvedHandoffResponse(stage);
+            return { ...buildUnresolvedHandoffResponse(stage), subject: response.subject };
         }
 
         await saveChatbotConversationState(sessionKey, {
             clarification_pending: true,
             awaiting_schedule_interest: false,
         });
-        return buildClarificationResponse(stage);
+        return { ...buildClarificationResponse(stage), subject: response.subject };
     }
 
     const awaitingScheduleInterest = /tem interesse em agendar uma consulta\?/iu.test(

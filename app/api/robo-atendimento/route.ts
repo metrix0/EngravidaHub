@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     const conversations = supabase.from("chatbot_attendance_conversations");
     const appointments = supabase.from("appointments");
     const [recent, handoffs, ended, bookings] = await Promise.all([
-        conversations.select("id,session_key,started_at,updated_at,stage,status,turn_count", { count: "exact" })
+        conversations.select("id,session_key,started_at,updated_at,stage,subject,status,turn_count", { count: "exact" })
             .gte("updated_at", since).order("updated_at", { ascending: false }).order("id")
             .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1),
         conversations.select("id", { count: "exact", head: true }).gte("updated_at", since).eq("status", "handoff"),

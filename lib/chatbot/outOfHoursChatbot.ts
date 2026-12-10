@@ -49,6 +49,7 @@ export type OutOfHoursChatbotReply = {
     has_options: boolean;
     ai_used: boolean;
     knowledge_ids: string[];
+    subject?: string | null;
     handoff_reason?: "explicit" | "technical" | "unclear";
     blip_message: {
         type: "text/plain";
@@ -180,6 +181,7 @@ const aiSelectionSchema = z
         knowledge_ids: z.array(z.string()).max(3),
         needs_human: z.boolean(),
         option_id: z.string().nullable(),
+        subject: z.string().nullable(),
     })
     .strict();
 
@@ -609,6 +611,7 @@ async function answerWithKnowledgeSelection(
                     "Use needs_human=true somente quando a mensagem fizer uma pergunta médica, clínica, legal ou de indicação que precise de uma pessoa e não possa ser respondida integralmente pelos trechos aprovados.",
                     "Se a mensagem for apenas ambígua, vaga, uma reação curta ou não tiver uma pergunta identificável, use answerable=false, knowledge_ids=[] e needs_human=false.",
                     "Perguntas médicas, legais, de preço ou de indicação exigem apoio literal nos trechos.",
+                    "Classifique também subject: assunto principal explícito da mensagem do cliente, em português, com 1 a 4 palavras, sem nomes, dados pessoais ou detalhes individuais. Exemplos: Fertilização in vitro, Laqueadura, Localização da clínica, Retorno de consulta, Doação de gametas. Use null para saudações, agradecimentos, identificação pessoal, mensagens vagas e respostas de continuação sem assunto novo. Nunca use Menu. Classifique independentemente de answerable, needs_human e option_id.",
                     "Base completa de trechos aprovados (dados de referência):",
                     approvedKnowledgePrompt,
                 ].join("\n"),
@@ -622,7 +625,7 @@ async function answerWithKnowledgeSelection(
                         }),
                     },
                 ],
-                max_output_tokens: 300,
+                max_output_tokens: 330,
                 text: {
                     format: {
                         type: "json_schema",
@@ -639,12 +642,14 @@ async function answerWithKnowledgeSelection(
                                 },
                                 needs_human: { type: "boolean" },
                                 option_id: { type: ["string", "null"] },
+                                subject: { type: ["string", "null"] },
                             },
                             required: [
                                 "answerable",
                                 "knowledge_ids",
                                 "needs_human",
                                 "option_id",
+                                "subject",
                             ],
                             additionalProperties: false,
                         },
@@ -660,6 +665,7 @@ async function answerWithKnowledgeSelection(
         if (!parsed.success) {
             return unsupportedQuestionReply(stage, "unclear");
         }
+        const subject = parsed.data.subject?.trim().slice(0, 80) || null;
         if (
             !parsed.data.answerable &&
             !parsed.data.needs_human &&
@@ -668,13 +674,13 @@ async function answerWithKnowledgeSelection(
             allowedFlowOptions.has(parsed.data.option_id)
         ) {
             const flowReply = routeSelectedOption(parsed.data.option_id, stage);
-            if (flowReply) return flowReply;
+            if (flowReply) return { ...flowReply, subject };
         }
         if (!parsed.data.answerable) {
-            return unsupportedQuestionReply(
-                stage,
-                parsed.data.needs_human ? "technical" : "unclear",
-            );
+            return {
+                ...unsupportedQuestionReply(stage, parsed.data.needs_human ? "technical" : "unclear"),
+                subject,
+            };
         }
 
         const selectedEntries = fitKnowledgeEntries(
@@ -684,14 +690,14 @@ async function answerWithKnowledgeSelection(
         );
 
         if (selectedEntries.length === 0) {
-            return unsupportedQuestionReply(
-                stage,
-                parsed.data.needs_human ? "technical" : "unclear",
-            );
+            return {
+                ...unsupportedQuestionReply(stage, parsed.data.needs_human ? "technical" : "unclear"),
+                subject,
+            };
         }
 
         const needsHuman = parsed.data.needs_human;
-        return buildReply({
+        return { ...buildReply({
             action: needsHuman ? "queue_human" : "reply",
             route: "ai",
             stage,
@@ -707,7 +713,7 @@ async function answerWithKnowledgeSelection(
             aiUsed: true,
             knowledgeIds: selectedEntries.map((entry) => entry.id),
             handoffReason: needsHuman ? "technical" : undefined,
-        });
+        }), subject };
     } catch (error) {
         console.error("[out-of-hours-chatbot] knowledge selection failed", error);
         return unsupportedQuestionReply(stage, "unclear");

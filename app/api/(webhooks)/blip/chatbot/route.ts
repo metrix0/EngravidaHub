@@ -91,6 +91,7 @@ export async function POST(request: Request) {
                 p_action: response.action,
                 p_stage: response.stage,
                 p_options: response.options,
+                p_subject: response.subject ?? (response.scheduling && response.stage === "menu" ? "Agendamento" : null),
             }).abortSignal(AbortSignal.timeout(1500));
             if (error) console.error("[blip-chatbot] attendance tracking failed", error.code);
         } catch {
