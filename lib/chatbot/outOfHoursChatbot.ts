@@ -327,14 +327,14 @@ async function answerWithKnowledgeSelection(
         // Reject numerical claims and links that are not present in the cited
         // approved text. Context may contain the patient's own age, not clinic facts.
         const approvedText = entries.map((entry) => entry?.text ?? "").join("\n");
-        const numbers = reply.match(/\d+(?:[.,]\d+)*(?:%|\s*ui)?/gi) ?? [];
+        const numbers: string[] = reply.match(/\d+(?:[.,]\d+)*(?:%|\s*ui)?/gi) ?? [];
         const contextText = history.map((turn) => turn.message).join("\n") + "\n" + message;
         const numericSources = result.intent === "answer" ? approvedText : contextText;
         const sourceNumbers = new Set((numericSources.match(/\d+(?:[.,]\d+)*(?:%|\s*ui)?/gi) ?? []).map((number) => number.toLowerCase().replace(/\s+/g, "")));
         if (numbers.some((number) => !sourceNumbers.has(number.toLowerCase().replace(/\s+/g, "")))) {
             return fallback();
         }
-        const links = reply.match(/https?:\/\/[^\s)<>]+/gi) ?? [];
+        const links: string[] = reply.match(/https?:\/\/[^\s)<>]+/gi) ?? [];
         if (links.some((link) => !approvedText.includes(link.replace(/[.,!?]+$/, "")))) {
             return fallback();
         }
