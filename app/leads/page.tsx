@@ -142,7 +142,7 @@ export default function LeadsPage() {
                         <button type="button" aria-label="Atualizar dados" disabled={loading} onClick={() => setRevision((value) => value + 1)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50"><RefreshCw size={18} className={loading ? "animate-spin" : ""} /></button>
                     </div>
                 </header>
-                {loading && !data ? <DashboardFilterBarSkeleton widths={["w-[240px]", "w-[240px]"]} className="!mb-0" /> : <DashboardFilterBar className="!mb-0">
+                {loading && !data ? <DashboardFilterBarSkeleton widths={["w-[240px]", "w-[240px]"]} className="!mb-8" /> : <DashboardFilterBar className="!mb-8">
                     <DropdownSelect icon={<Layers3 size={16} />} value={source} onChange={(value) => { setSource(value); setOrigin(""); setPage(1); }} options={[{ value: "", label: "Todas as fontes" }, ...sources.map((value) => ({ value, label: leadSourceLabel(value) }))]} />
                     <DropdownSelect icon={<Eye size={16} />} value={origin} onChange={(value) => { setOrigin(value); setPage(1); }} options={[{ value: "", label: "Todas as origens" }, ...origins.map((value) => ({ value, label: formatOrigin(value) }))]} />
                 </DashboardFilterBar>}
