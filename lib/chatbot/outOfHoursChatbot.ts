@@ -484,18 +484,13 @@ function unsupportedQuestionReply(
     stage: ChatbotStage,
     reason: "technical" | "unclear" = "unclear",
 ) {
-    const technicalFallback = findEntry("geral", "tecnica")?.text;
     return buildReply({
         action: "queue_human",
         route: "fallback",
         stage,
         reply:
             reason === "technical"
-                ? [
-                      technicalFallback ??
-                          "Essa dúvida precisa ser confirmada com um especialista.",
-                      "Vou encaminhar sua conversa para nosso time continuar o atendimento assim que estiver disponível.",
-                  ].join("\n\n")
+                ? "Essa é um assunto técnico que deve ser tratado com nossos especialistas.\n\nSua conversa já foi encaminhada à nossa equipe!"
                 : "Não consegui entender sua dúvida com segurança.",
         options: [],
         handoffReason: reason,
