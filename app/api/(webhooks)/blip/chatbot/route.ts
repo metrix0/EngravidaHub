@@ -61,6 +61,14 @@ export async function POST(request: Request) {
         );
     }
 
+    // Preserve Blip's original flow when the chatbot is disabled.
+    if ((process.env.CHATBOT_ENABLED ?? "true").trim().toLowerCase() === "false") {
+        return NextResponse.json(
+            { ok: true, action: "continue_flow" },
+            { headers: { "Cache-Control": "no-store" } },
+        );
+    }
+
     try {
         const sessionKey = buildChatbotSessionKey(parsed.data.phone);
         const response = await processChatbotMessage({
