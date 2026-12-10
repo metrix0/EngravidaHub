@@ -242,6 +242,18 @@ export async function ensureZernioInboxWebhook({
     return sanitizeWebhook(response as ZernioWebhook);
 }
 
+// Typing is optional and has a much shorter deadline than message delivery.
+export async function sendZernioTypingIndicator(
+    conversationId: string,
+    accountId: string,
+    signal: AbortSignal,
+) {
+    return zernioRequest<{ success?: boolean }>(
+        `/inbox/conversations/${encodeURIComponent(conversationId)}/typing`,
+        { method: "POST", body: JSON.stringify({ accountId }), signal },
+    );
+}
+
 export async function sendZernioInboxMessage({
     conversationId,
     accountId,
@@ -527,7 +539,7 @@ async function zernioRequest<T = Record<string, unknown>>(
         ...init,
         headers,
         cache: "no-store",
-        signal: AbortSignal.timeout(ZERNIO_REQUEST_TIMEOUT_MS),
+        signal: init.signal ?? AbortSignal.timeout(ZERNIO_REQUEST_TIMEOUT_MS),
     }).catch((error) => {
         throw new ZernioApiError(
             error instanceof Error

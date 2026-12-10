@@ -1523,6 +1523,7 @@ function ChatPanel({
         checking?: boolean;
     }[]>([]);
     const sendQueuesRef = useRef(new Map<string, Promise<void>>());
+    const typingSentAtRef = useRef<Map<string, number> | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1554,6 +1555,27 @@ function ChatPanel({
         textarea.style.height = "auto";
         if (messageText) textarea.style.height = `${textarea.scrollHeight}px`;
     }, [messageText]);
+
+    function notifyTyping(text: string) {
+        const threadId = conversation?.thread_id;
+        if (!canQuote || !threadId || !text.trim()) return;
+
+        // At most one request per active thread every 15 seconds; no polling or state updates.
+        const sentAt = typingSentAtRef.current ??= new Map<string, number>();
+        const now = Date.now();
+        if (now - (sentAt.get(threadId) ?? 0) < 15_000) return;
+        for (const [id, at] of sentAt) {
+            if (now - at >= 15_000) sentAt.delete(id);
+        }
+        sentAt.set(threadId, now);
+
+        void fetch(`/api/inbox/threads/${encodeURIComponent(threadId)}/typing`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+            signal: AbortSignal.timeout(4_000),
+        }).catch(() => {});
+    }
 
     function selectQuote(text: string) {
         setSelectedQuote({ itemId, text });
@@ -1876,6 +1898,7 @@ function ChatPanel({
                         onChange={(event) => {
                             setMessageText(event.target.value);
                             setSendError(null);
+                            notifyTyping(event.target.value);
                         }}
                         onKeyDown={(event) => {
                             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
