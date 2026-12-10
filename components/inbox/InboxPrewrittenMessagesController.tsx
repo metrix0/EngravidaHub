@@ -12,7 +12,6 @@ import {
 import {createPortal} from "react-dom";
 import {LoaderCircle, PencilLine, Send} from "lucide-react";
 import {usePathname} from "next/navigation";
-import { WHATSAPP_TRANSFER_COMMAND } from "@/lib/inbox/whatsappTransfer";
 
 export type PrewrittenMessage = {
     id: string;
@@ -20,15 +19,10 @@ export type PrewrittenMessage = {
     text: string;
 };
 
-const whatsappTemplate: PrewrittenMessage = {
-    id: "system-whatsapp-transfer", command: WHATSAPP_TRANSFER_COMMAND, text: "Enviar WhatsApp",
-};
-
 type ComposerElements = {
     container: HTMLElement;
     textarea: HTMLTextAreaElement;
     shortcutButton: HTMLButtonElement;
-    whatsappThreadId: string | null;
 };
 
 type MenuPosition = {
@@ -57,7 +51,6 @@ export default function InboxPrewrittenMessagesController({
 
     const popupRef = useRef<HTMLDivElement>(null);
     const composerRef = useRef<ComposerElements | null>(null);
-    const preparingWhatsapp = useRef(false);
 
     useEffect(() => {
         if (!isInbox) return;
@@ -88,70 +81,24 @@ export default function InboxPrewrittenMessagesController({
         return () => { cancelled = true; clearTimeout(id); };
     }, [isInbox]);
 
-    const availableMessages = useMemo(() => {
-        return composer?.whatsappThreadId
-            ? [whatsappTemplate, ...messages.filter(message => normalize(message.command) !== WHATSAPP_TRANSFER_COMMAND)]
-            : messages;
-    }, [composer?.whatsappThreadId, messages]);
-
     const filteredMessages = useMemo(() => {
         const trimmedQuery = query.trim();
 
         if (!trimmedQuery.startsWith("/")) {
-            return availableMessages;
+            return messages;
         }
 
         const normalizedQuery = normalize(trimmedQuery);
 
-        return availableMessages.filter((message) => {
+        return messages.filter((message) => {
             return (
                 normalize(message.command).startsWith(normalizedQuery) ||
                 normalize(message.text).includes(normalizedQuery.slice(1))
             );
         });
-    }, [query, availableMessages]);
-
-    const prepareWhatsapp = useCallback(async () => {
-        const current = composerRef.current;
-        const threadId = current?.textarea.dataset.whatsappTransferThread;
-        if (!current || !threadId || current.textarea.disabled || preparingWhatsapp.current) return;
-        const originalDraft = current.textarea.value;
-        preparingWhatsapp.current = true;
-        setSendingMessageId(whatsappTemplate.id);
-        setSendError(null);
-        try {
-            const response = await fetch("/api/inbox/whatsapp-transfer", {
-                method: "POST",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({action: "generate", threadId}),
-            });
-            const body: { link?: string; error?: string } = await response.json();
-            if (!response.ok || !body.link) throw new Error(body.error ?? "Não foi possível gerar o link.");
-            // A response from a previous conversation must never enter the new draft.
-            const active = composerRef.current;
-            if (active?.textarea.dataset.whatsappTransferThread !== threadId || active.textarea !== current.textarea ||
-                current.textarea.disabled || current.textarea.value !== originalDraft) return;
-            setComposerValue(current.textarea, body.link);
-            setQuery(body.link);
-            setIsOpen(false);
-            current.textarea.focus();
-            current.textarea.setSelectionRange(body.link.length, body.link.length);
-        } catch (error) {
-            if (composerRef.current?.textarea.dataset.whatsappTransferThread === threadId) {
-                setSendError(error instanceof Error ? error.message : "Não foi possível gerar o link.");
-                setIsOpen(true);
-            }
-        } finally {
-            preparingWhatsapp.current = false;
-            setSendingMessageId(null);
-        }
-    }, []);
+    }, [query, messages]);
 
     const sendImmediately = useCallback(async (message: PrewrittenMessage) => {
-        if (message.id === whatsappTemplate.id) {
-            await prepareWhatsapp();
-            return;
-        }
         const currentComposer = composerRef.current;
 
         if (
@@ -179,7 +126,7 @@ export default function InboxPrewrittenMessagesController({
         }
 
         setSendingMessageId(null);
-    }, [sendingMessageId, prepareWhatsapp]);
+    }, [sendingMessageId]);
 
     useEffect(() => {
         if (!isInbox) {
@@ -208,15 +155,13 @@ export default function InboxPrewrittenMessagesController({
                 return;
             }
 
-            const nextComposer = {container: container!, textarea, shortcutButton,
-                whatsappThreadId: textarea.dataset.whatsappTransferThread || null};
+            const nextComposer = {container: container!, textarea, shortcutButton};
             composerRef.current = nextComposer;
             setComposer((current) => {
                 if (
                     current?.container === nextComposer.container &&
                     current.textarea === nextComposer.textarea &&
-                    current.shortcutButton === nextComposer.shortcutButton &&
-                    current.whatsappThreadId === nextComposer.whatsappThreadId
+                    current.shortcutButton === nextComposer.shortcutButton
                 ) {
                     return current;
                 }
@@ -231,7 +176,7 @@ export default function InboxPrewrittenMessagesController({
         const observer = new MutationObserver(syncComposer);
         observer.observe(container, {
             attributes: true,
-            attributeFilter: ["disabled", "placeholder", "title", "data-whatsapp-transfer-thread"],
+            attributeFilter: ["disabled", "placeholder", "title"],
             childList: true,
             subtree: true,
         });
@@ -262,15 +207,9 @@ export default function InboxPrewrittenMessagesController({
             const value = textarea.value;
 
             if (!inputEvent.isComposing) {
-                const message = resolvePrewrittenMessage(value, availableMessages, { allowLongerMatches: false });
+                const message = resolvePrewrittenMessage(value, messages, { allowLongerMatches: false });
 
                 if (message) {
-                    if (message.id === whatsappTemplate.id) {
-                        setQuery(value);
-                        setIsOpen(true);
-                        void prepareWhatsapp();
-                        return;
-                    }
                     setComposerValue(textarea, message.text);
                     setQuery(message.text);
                     setSendError(null);
@@ -292,7 +231,7 @@ export default function InboxPrewrittenMessagesController({
         function handleTextareaKeyDown(event: KeyboardEvent) {
             if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
 
-            const message = resolvePrewrittenMessage(textarea.value, availableMessages);
+            const message = resolvePrewrittenMessage(textarea.value, messages);
             if (!message) return;
 
             event.preventDefault();
@@ -320,7 +259,7 @@ export default function InboxPrewrittenMessagesController({
                 shortcutButton.setAttribute("aria-label", originalAriaLabel);
             }
         };
-    }, [composer, sendImmediately, availableMessages, prepareWhatsapp]);
+    }, [composer, sendImmediately, messages]);
 
     useEffect(() => {
         if (!composer) return;
@@ -390,10 +329,6 @@ export default function InboxPrewrittenMessagesController({
     }, [composer, isOpen]);
 
     function applyMessage(message: PrewrittenMessage) {
-        if (message.id === whatsappTemplate.id) {
-            void prepareWhatsapp();
-            return;
-        }
         const currentComposer = composerRef.current;
         if (!currentComposer || currentComposer.textarea.disabled) return;
 
@@ -440,9 +375,9 @@ export default function InboxPrewrittenMessagesController({
                                         onClick={() => applyMessage(message)}
                                         className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
-                                        {isSending ? <LoaderCircle size={14} className="animate-spin"/> : <PencilLine size={14}/>}
+                                        <PencilLine size={14}/>
                                     </button>
-                                    {message.id !== whatsappTemplate.id && <button
+                                    <button
                                         type="button"
                                         title="Enviar imediatamente"
                                         aria-label="Enviar mensagem imediatamente"
@@ -455,7 +390,7 @@ export default function InboxPrewrittenMessagesController({
                                         ) : (
                                             <Send size={14}/>
                                         )}
-                                    </button>}
+                                    </button>
                                 </div>
                             );
                         })}

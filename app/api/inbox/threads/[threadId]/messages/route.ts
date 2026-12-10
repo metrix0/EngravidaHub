@@ -1,5 +1,5 @@
 // app/api/inbox/threads/[threadId]/messages/route.ts
-import { randomUUID } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 
 import { getCurrentAttendantFromRequest } from "@/lib/attendants/getCurrentAttendantFromRequest";
@@ -20,6 +20,7 @@ import {
 } from "@/lib/zernio/client";
 import type { InboxItemType } from "@/types/inbox";
 import { runInboxSendRequest, pendingInboxSendResponse } from "@/lib/inbox/sendRequest";
+import { WHATSAPP_TRANSFER_TEMPLATE_URL } from "@/lib/inbox/whatsappTransfer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -222,13 +223,14 @@ export async function POST(
         execute: (checkpoint) => executeSend({
             attendant, itemId, itemType, action, text, attachment, body,
             debug, startedAt, requestId, log, submissionId, checkpoint,
+            requestOrigin: new URL(request.url).origin,
         }),
     });
 }
 
 async function executeSend({
     attendant, itemId, itemType, action, text, attachment, body, debug,
-    startedAt, requestId, log, submissionId, checkpoint,
+    startedAt, requestId, log, submissionId, checkpoint, requestOrigin,
 }: {
     attendant: NonNullable<Awaited<ReturnType<typeof getCurrentAttendantFromRequest>>["attendant"]>;
     itemId: string;
@@ -242,6 +244,7 @@ async function executeSend({
     requestId: string;
     log: (step: string, data?: unknown) => void;
     submissionId: string | null;
+    requestOrigin: string;
     checkpoint: (threadId: string, reopened: boolean, expected: number, externalIds: string[]) => Promise<void>;
 }) {
     if (!attendant.is_online) {
@@ -420,6 +423,27 @@ async function executeSend({
                 debug,
                 startedAt,
             );
+        }
+    }
+
+    // Personalize only the dedicated transfer link at dispatch. Templates remain plain text.
+    if (action === "send_text" && isZernioThread && thread.instagram_user_id &&
+        text.includes(WHATSAPP_TRANSFER_TEMPLATE_URL)) {
+        try {
+            const token = randomBytes(16).toString("hex");
+            const origin = process.env.WHATSAPP_TRANSFER_BASE_URL?.trim() || requestOrigin;
+            const link = new URL("/api/whatsapp-transfer/" + token, origin);
+            if (link.protocol !== "https:" && link.hostname !== "localhost") {
+                throw new Error("Invalid WhatsApp transfer origin");
+            }
+            const { error } = await supabase.from("whatsapp_transfer_links").insert({
+                token, instagram_user_id: thread.instagram_user_id, thread_id: thread.id,
+            });
+            if (error) throw error;
+            text = text.replaceAll(WHATSAPP_TRANSFER_TEMPLATE_URL, link.toString());
+        } catch (error) {
+            log("WhatsApp transfer link generation failed", serializeError(error));
+            return errorResponse(500, "Não foi possível gerar o link do WhatsApp.", debug, startedAt);
         }
     }
 

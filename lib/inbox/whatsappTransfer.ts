@@ -1,5 +1,5 @@
 // lib/inbox/whatsappTransfer.ts
-export const WHATSAPP_TRANSFER_COMMAND = "/whatsapp_novo";
+export const WHATSAPP_TRANSFER_TEMPLATE_URL = "https://wa.me/5511949180394?text=Ol%C3%A1%21+Gostaria+de+continuar+meu+atendimento.";
 export const WHATSAPP_TRANSFER_TOKEN = /^[a-f0-9]{32}$/;
 
 // Each hexadecimal digit becomes an invisible Unicode variation selector.
