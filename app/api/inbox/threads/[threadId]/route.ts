@@ -221,11 +221,24 @@ async function loadThreadDetail({
                     customer_final_state,
                     short_label
                 )
+            ),
+            messages!messages_thread_id_fkey (
+                id,
+                sender_type,
+                sender_name,
+                text,
+                sent_at,
+                sequence_index,
+                external_id,
+                external_contact_id
             )
         `)
         .eq("id", threadId)
         .eq("status", "open")
         .or(`channel.in.(Instagram,Facebook),assigned_attendant_id.eq.${attendantId}`)
+        .is("messages.conversation_id", null)
+        .order("sent_at", { ascending: true, referencedTable: "messages" })
+        .order("sequence_index", { ascending: true, referencedTable: "messages" })
         .maybeSingle();
 
     if (threadError) {
@@ -242,21 +255,7 @@ async function loadThreadDetail({
         );
     }
 
-    const { data: messages, error: messagesError } = await supabase
-        .from("messages")
-        .select("*")
-        .eq("thread_id", thread.id)
-        .is("conversation_id", null)
-        .order("sent_at", { ascending: true })
-        .order("sequence_index", { ascending: true });
-
-    if (messagesError) {
-        return NextResponse.json(
-            { ok: false, error: messagesError.message },
-            { status: 500 },
-        );
-    }
-
+    const { messages, ...threadDetails } = thread;
     const mappedMessages = (messages ?? []).map(mapMessage);
     const historyBefore = mappedMessages[0]?.sent_at ?? new Date().toISOString();
     const [hasOlder] = await Promise.all([
@@ -275,7 +274,7 @@ async function loadThreadDetail({
 
     const response: InboxThreadDetailResponse = {
         item: {
-            ...mapThreadBase(thread),
+            ...mapThreadBase(threadDetails),
             item_type: "thread",
             id: thread.id,
             thread_id: thread.id,

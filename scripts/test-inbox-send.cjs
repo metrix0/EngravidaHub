@@ -261,8 +261,12 @@ function mockLedger() {
 const nextResponse = { json: (payload, init = {}) => ({ status: init.status ?? 200, json: async () => payload }) };
 
 async function durableSubmission() {
-    const { db, messages } = mockLedger();
-    const ledger = load('lib/inbox/sendRequest.ts', { 'next/server': { NextResponse: nextResponse }, '@/lib/supabase/client': { supabase: db } });
+    const { db, messages, records } = mockLedger();
+    const background = [];
+    const ledger = load('lib/inbox/sendRequest.ts', {
+        'next/server': { NextResponse: nextResponse, after: task => background.push(task) },
+        '@/lib/supabase/client': { supabase: db },
+    });
     const submissionId = 'request-1';
     let providerCalls = 0, complete;
     const waiting = new Promise(resolve => { complete = resolve; });
@@ -279,9 +283,13 @@ async function durableSubmission() {
     assert.equal((await concurrent.json()).send_state, 'pending');
     assert.equal(providerCalls, 1);
     complete();
-    await first;
+    assert.equal((await (await first).json()).message.id, saved.id);
+    assert.equal(background.length, 1);
+    assert.equal(records.get(submissionId).response, undefined, 'the send can return before the final ledger write');
     const replay = await ledger.runInboxSendRequest(params);
     assert.equal((await replay.json()).message.id, saved.id);
+    await background[0]();
+    assert.equal(records.get(submissionId).response.message.id, saved.id);
     assert.equal(providerCalls, 1);
     const mismatched = await ledger.runInboxSendRequest({ ...params, attendantId: 'another-attendant' });
     assert.equal(mismatched.status, 409);
@@ -473,12 +481,17 @@ async function humanAgentDetailRoute() {
                     assigned_attendant_id: "test-attendant", last_client_message_at: at, unread_count: 0,
                     last_message_at: new Date(now).toISOString(), last_message_text: "QA",
                     latest_conversation_id: "test-conversation",
+                    messages: [{ ...saved, sent_at: new Date(now).toISOString() }],
                 };
                 const conversation = { ...thread, id: "test-conversation", thread_id: thread.id, started_at: new Date(now - 200 * hour).toISOString(), ended_at: new Date(now - hour).toISOString() };
                 const supabase = { from(table) {
                     let older = false;
                     const q = {
-                        select() { return q; }, eq() { return q; }, or() { return q; }, limit() { return q; }, order() { return q; }, is() { return q; },
+                        select(columns) {
+                            if (table === "thread" && !closed) assert.match(columns, /messages!messages_thread_id_fkey/);
+                            return q;
+                        },
+                        eq() { return q; }, or() { return q; }, limit() { return q; }, order() { return q; }, is() { return q; },
                         lt() { older = true; return q; },
                         async maybeSingle() { return { data: older ? null : table === "thread" ? thread : conversation, error: null }; },
                         then(resolve, reject) { return Promise.resolve({ data: [], error: null }).then(resolve, reject); },
@@ -498,6 +511,7 @@ async function humanAgentDetailRoute() {
                 assert.equal(item.can_reply, age !== null && age < (social ? 168 : 24), [channel, closed, age].join(" "));
                 assert.equal(item.reply_window_ends_at, at === null ? null : new Date(Date.parse(at) + (social ? 168 : 24) * hour).toISOString());
                 assert.equal(item.status, closed ? "closed" : "open");
+                if (!closed) assert.equal(item.messages[0].id, saved.id);
                 count++;
             }
         }

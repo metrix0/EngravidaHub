@@ -251,8 +251,9 @@ export function useInboxRealtime({
                 }
 
                 if (
-                    previousVersion !== null &&
-                    previousVersion !== state.version
+                    previousVersion === null
+                        ? !notificationConnectedRef.current && state.unread_count > 0
+                        : previousVersion !== state.version
                 ) {
                     scheduleThreadRefresh();
                     scheduleSelectedRefresh({
@@ -508,6 +509,9 @@ export function useInboxRealtime({
             // finishes. Do not reuse a channel that is still being removed.
             await notificationCleanupRef.current;
             if (disposed) return;
+            // Resolve the cookie-backed session before attempting the private join.
+            await realtimeClient.realtime.setAuth();
+            if (disposed) return;
             channel = realtimeClient.channel("inbox:social", { config: { private: true } })
                 .on("broadcast", { event: "changed" }, ({ payload }) => {
                     notificationHandlerRef.current(payload as InboxChangeNotification);
@@ -521,7 +525,9 @@ export function useInboxRealtime({
                         console.warn("[inbox-realtime] notification subscription failed", status, error?.message ?? null);
                     }
                 });
-        })();
+        })().catch((error) => {
+            if (!disposed) console.warn("[inbox-realtime] notification setup failed", error);
+        });
         return () => {
             disposed = true;
             notificationConnectedRef.current = false;
