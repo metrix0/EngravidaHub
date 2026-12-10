@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { UserPlus, MessageCircle, CalendarDays, HeartPulse, RefreshCw } from "lucide-react";
+import { UserPlus, MessageCircle, CalendarDays, HeartPulse, RefreshCw, Layers3, Eye } from "lucide-react";
 
 import Card from "@/components/ui/Card";
+import Skeleton from "@/components/ui/Skeleton";
+import { DashboardFilterBar, DashboardFilterBarSkeleton } from "@/components/dashboard/DashboardFilterBar";
 import KpiCard from "@/components/ui/KpiCard";
 import ButtonGroup from "@/components/ui/ButtonGroup";
 import Pagination from "@/components/ui/Pagination";
@@ -57,6 +59,35 @@ const breakdownColumns: DataTableColumn<LeadBreakdown>[] = [
     { id: "procedure", label: "Procedimentos", width: "20%", render: (row) => <Rate count={row.procedure} total={row.leads} color="purple" /> },
 ];
 
+function LeadsKpiSkeleton() {
+    return (
+        <Card className="h-full">
+            <div className="flex items-center gap-5">
+                <Skeleton className="h-14 w-14 shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1">
+                    <Skeleton className="h-3 w-[75%]" />
+                    <Skeleton className="mt-3 h-8 w-[55%]" />
+                </div>
+            </div>
+        </Card>
+    );
+}
+
+function LeadsTableSkeleton<T>({ columns, count, minWidth }: { columns: DataTableColumn<T>[]; count: number; minWidth?: number }) {
+    return (
+        <DataTable<number>
+            columns={columns.map(({ id, label, width, align }) => ({
+                id, label, width, align,
+                render: () => <Skeleton className="h-4 w-[75%]" />,
+            }))}
+            rows={Array.from({ length: count }, (_, index) => index)}
+            getRowKey={(row) => String(row)}
+            minWidth={minWidth}
+            cardPadding={false}
+        />
+    );
+}
+
 export default function LeadsPage() {
     const [period, setPeriod] = useState<LeadPeriod>("30");
     const [source, setSource] = useState("");
@@ -70,9 +101,9 @@ export default function LeadsPage() {
 
     useEffect(() => {
         const controller = new AbortController();
+        setLoading(true);
+        setError(null);
         const timeout = setTimeout(() => {
-            setLoading(true);
-            setError(null);
             const params = new URLSearchParams({ period, source, origin, search, page: String(page) });
             fetch("/api/leads?" + params, { signal: controller.signal, cache: "no-store" })
                 .then(async (response) => {
@@ -96,7 +127,7 @@ export default function LeadsPage() {
         totals && totals.leads > 0 ? formatPercent(leadConversion(totals[key], totals.leads)) : null;
     const sources = Array.from(new Set([...(data?.sources ?? []), ...(source ? [source] : [])]));
     const origins = Array.from(new Set([...(data?.origins ?? []), ...(origin ? [origin] : [])]));
-    const emptyMessage = loading ? "Carregando leads..." : error ? "Não foi possível carregar." : "Nenhum lead encontrado neste período.";
+    const emptyMessage = error ? "Não foi possível carregar." : "Nenhum lead encontrado neste período.";
 
     return (
         <main className="h-full overflow-y-auto p-4 md:p-8">
@@ -111,29 +142,31 @@ export default function LeadsPage() {
                         <button type="button" aria-label="Atualizar dados" disabled={loading} onClick={() => setRevision((value) => value + 1)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50"><RefreshCw size={18} className={loading ? "animate-spin" : ""} /></button>
                     </div>
                 </header>
-                <div className="flex flex-wrap items-center gap-3">
-                    <DropdownSelect value={source} onChange={(value) => { setSource(value); setOrigin(""); setPage(1); }} options={[{ value: "", label: "Todas as fontes" }, ...sources.map((value) => ({ value, label: leadSourceLabel(value) }))]} />
-                    <DropdownSelect value={origin} onChange={(value) => { setOrigin(value); setPage(1); }} options={[{ value: "", label: "Todas as origens" }, ...origins.map((value) => ({ value, label: formatOrigin(value) }))]} />
-                </div>
+                {loading && !data ? <DashboardFilterBarSkeleton widths={["w-[240px]", "w-[240px]"]} className="!mb-0" /> : <DashboardFilterBar className="!mb-0">
+                    <DropdownSelect icon={<Layers3 size={16} />} value={source} onChange={(value) => { setSource(value); setOrigin(""); setPage(1); }} options={[{ value: "", label: "Todas as fontes" }, ...sources.map((value) => ({ value, label: leadSourceLabel(value) }))]} />
+                    <DropdownSelect icon={<Eye size={16} />} value={origin} onChange={(value) => { setOrigin(value); setPage(1); }} options={[{ value: "", label: "Todas as origens" }, ...origins.map((value) => ({ value, label: formatOrigin(value) }))]} />
+                </DashboardFilterBar>}
                 {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    {loading ? Array.from({ length: 4 }, (_, index) => <LeadsKpiSkeleton key={index} />) : <>
                     <KpiCard icon={<UserPlus size={24} />} label="Leads captados" currentValue={totals?.leads ?? null} formatter={formatCount} color="brand" tooltipText="Contatos únicos por telefone, na data da primeira captação." />
-                    <KpiCard icon={<MessageCircle size={24} />} label="Conversaram no WhatsApp" currentValue={totals?.whatsapp ?? null} formatter={formatCount} valueAddon={rate("whatsapp")} color="green" tooltipText="Ao menos uma mensagem recebida do contato após a captação; não apenas uma mensagem enviada pela clínica." />
-                    <KpiCard icon={<CalendarDays size={24} />} label="Consultas realizadas" currentValue={totals?.consultation ?? null} formatter={formatCount} valueAddon={rate("consultation")} color="blue" tooltipText="Consultas e avaliações com status Atendido no CliniSys, a partir da data da captação." />
-                    <KpiCard icon={<HeartPulse size={24} />} label="Procedimentos realizados" currentValue={totals?.procedure ?? null} formatter={formatCount} valueAddon={rate("procedure")} color="purple" tooltipText="Procedimentos clínicos com status Atendido no CliniSys, excluindo consultas e registros administrativos." />
+                    <KpiCard icon={<MessageCircle size={24} />} label="WhatsApp" currentValue={totals?.whatsapp ?? null} formatter={formatCount} valueAddon={rate("whatsapp")} color="green" tooltipText="Ao menos uma mensagem recebida do contato após a captação; não apenas uma mensagem enviada pela clínica." />
+                    <KpiCard icon={<CalendarDays size={24} />} label="Consultas" currentValue={totals?.consultation ?? null} formatter={formatCount} valueAddon={rate("consultation")} color="blue" tooltipText="Consultas e avaliações com status Atendido no CliniSys, a partir da data da captação." />
+                    <KpiCard icon={<HeartPulse size={24} />} label="Procedimentos" currentValue={totals?.procedure ?? null} formatter={formatCount} valueAddon={rate("procedure")} color="purple" tooltipText="Procedimentos clínicos com status Atendido no CliniSys, excluindo consultas e registros administrativos." />
+                    </>}
                 </div>
                 <Card>
                     <h2 className="mb-1 text-lg font-bold">Conversão por origem</h2>
                     <p className="mb-4 text-sm text-slate-500">Percentuais sobre os leads captados no período. Resultados acompanhados até hoje; as conversões podem se sobrepor.</p>
-                    <DataTable columns={breakdownColumns} rows={data?.breakdown ?? []} getRowKey={(row) => JSON.stringify([row.source, row.origin])} emptyMessage={emptyMessage} cardPadding={false} />
+                    {loading ? <LeadsTableSkeleton columns={breakdownColumns} count={data?.breakdown.length || 3} /> : <DataTable columns={breakdownColumns} rows={data?.breakdown ?? []} getRowKey={(row) => JSON.stringify([row.source, row.origin])} emptyMessage={emptyMessage} cardPadding={false} />}
                 </Card>
                 <Card>
                     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                        <div><h2 className="text-lg font-bold">Leads captados</h2><p className="mt-1 text-sm text-slate-500">{data ? formatCount(data.total_rows) + " contatos" : "Contatos e primeira conversão"}</p></div>
+                        <div><h2 className="text-lg font-bold">Leads captados</h2><p className="mt-1 text-sm text-slate-500">{loading ? "Contatos e primeira conversão" : data ? formatCount(data.total_rows) + " contatos" : "Contatos e primeira conversão"}</p></div>
                         <SearchFilter value={search} onChange={(value) => { setSearch(value); setPage(1); }} placeholder="Buscar por nome ou telefone..." />
                     </div>
-                    <DataTable columns={leadColumns} rows={data?.rows ?? []} getRowKey={(row) => row.id} emptyMessage={emptyMessage} minWidth={1000} cardPadding={false} />
-                    {data && data.total_rows > LEADS_PAGE_SIZE && <div className="mt-4 flex justify-end"><Pagination currentPage={page} totalPages={Math.ceil(data.total_rows / LEADS_PAGE_SIZE)} onPageChange={setPage} activeTone="brand" /></div>}
+                    {loading ? <LeadsTableSkeleton columns={leadColumns} count={7} minWidth={1000} /> : <DataTable columns={leadColumns} rows={data?.rows ?? []} getRowKey={(row) => row.id} emptyMessage={emptyMessage} minWidth={1000} cardPadding={false} />}
+                    {!loading && data && data.total_rows > LEADS_PAGE_SIZE && <div className="mt-4 flex justify-end"><Pagination currentPage={page} totalPages={Math.ceil(data.total_rows / LEADS_PAGE_SIZE)} onPageChange={setPage} activeTone="brand" /></div>}
                     <p className="mt-3 text-xs text-slate-500">Datas clínicas têm precisão de dia. A correspondência é feita pelo telefone; resultados posteriores não comprovam atribuição causal.</p>
                 </Card>
             </div>
