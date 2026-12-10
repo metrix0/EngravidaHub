@@ -26,6 +26,7 @@ const VALID_TAB_IDS = new Set([
     "inteligencia_agenda",
     "mensagem_ativa",
     "robo_atendimento",
+    "leads",
     "internos",
     "clientes",
     "funil",

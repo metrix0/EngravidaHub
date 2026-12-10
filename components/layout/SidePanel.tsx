@@ -31,6 +31,7 @@ import {
     Sparkles,
     UserCog,
     Users,
+    UserPlus,
     X,
 } from "lucide-react";
 
@@ -178,6 +179,12 @@ const defaultItems: SidePanelEntry[] = [
         href: "/mensagem-ativa",
         icon: <Send size={18} />,
         tabId: "mensagem_ativa",
+    },
+    {
+        label: "Leads",
+        href: "/leads",
+        icon: <UserPlus size={18} />,
+        tabId: "leads",
     },
     {
         label: "Robô Atendimento",
