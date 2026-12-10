@@ -2,13 +2,14 @@
 "use client";
 
 import Image from "next/image";
-import { Download, FileAudio, FileText, Reply } from "lucide-react";
+import { Download, FileAudio, FileText, LoaderCircle, Reply } from "lucide-react";
 import { useState } from "react";
 
 import { isPreservedMessageText } from "@/lib/messages/preservedMessage";
 
 export type SharedChatMessage = {
     id: string;
+    local_send_state?: "sending" | "accepted";
     text: string;
     from?: string | null;
     sender_type?: string | null;
@@ -88,7 +89,11 @@ export function ChatMessageBubble({
                         isAttendant ? "text-white/80" : "text-slate-400"
                     }`}
                 >
-                    {timeLabel}
+                    {message.local_send_state === "sending" ? (
+                        <span role="status" aria-label="Enviando mensagem" title="Enviando mensagem" className="inline-flex align-middle">
+                            <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
+                        </span>
+                    ) : timeLabel}
                 </div>
             </div>
 

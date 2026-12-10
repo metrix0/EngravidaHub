@@ -771,6 +771,7 @@ async function executeSend({
                 reopened,
                 persisted: false,
                 provider: debug.transport,
+                provider_external_id: providerExternalId,
                 provider_message_id: providerMessageId,
                 ...(blipMessage
                     ? { blip_message_id: blipMessage.id }

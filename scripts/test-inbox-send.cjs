@@ -11,7 +11,7 @@ function load(file, mocks = {}, globals = {}, suffix = '') {
     }).outputText;
     vm.runInNewContext(source + suffix, {
         exports, require: name => name in mocks ? mocks[name] : require(name),
-        console, Date, Intl, URL, URLSearchParams, process, setTimeout, crypto: require("node:crypto").webcrypto, ...globals,
+        AbortSignal, console, Date, Intl, URL, URLSearchParams, process, setTimeout, crypto: require("node:crypto").webcrypto, ...globals,
     }, { filename: file });
     return exports;
 }
@@ -124,6 +124,71 @@ async function incomingDuringSend() {
     snapshot = detail([inbound, saved, { id: 'inbound-2', text: 'Outra resposta', sender_type: 'client' }]);
     const afterSend = await api.fetchInboxThread('thread-1', 'thread', { force: true });
     assert.equal(afterSend.item.messages.length, 3, 'post-send cache TTL must not hide incoming messages');
+}
+
+async function queuedSendAndStaleHistory() {
+    let snapshot = detail([]);
+    const posted = [];
+    const api = load('lib/inbox/inboxApi.ts', {}, {
+        fetch: async (_url, init) => {
+            if (init?.method !== 'POST') return response(snapshot);
+            posted.push(JSON.parse(init.body).text);
+            return response({ ok: true, message: saved, thread_id: 'thread-1', reopened: false });
+        },
+    });
+    await api.fetchInboxThread('thread-1');
+    let release;
+    const waitFor = new Promise(resolve => { release = resolve; });
+    const send = api.sendInboxMessage({ itemId: 'thread-1', itemType: 'thread', text: 'Olá', waitFor });
+    const cached = api.getCachedInboxThread('thread-1', 'thread').item.messages;
+    assert.equal(cached[0].local_send_state, 'sending');
+    assert.equal(posted.length, 0, 'a queued reply is visible before it reaches the provider');
+    release();
+    await send;
+    const stale = await api.fetchInboxThread('thread-1', 'thread', { force: true });
+    assert.equal(stale.item.messages[0].id, saved.id, 'a post-confirmation stale refresh keeps the sent bubble');
+    assert.equal(stale.item.messages[0].local_send_state, undefined);
+    snapshot = detail([saved]);
+    const fresh = await api.fetchInboxThread('thread-1', 'thread', { force: true });
+    assert.equal(fresh.item.messages.length, 1);
+}
+
+async function acceptedBeforeHistory() {
+    let snapshot = detail([]);
+    const api = load('lib/inbox/inboxApi.ts', {}, {
+        fetch: async (_url, init) => init?.method === 'POST'
+            ? response({ ok: true, message: null, thread_id: 'thread-1', reopened: false, persisted: false, provider_external_id: 'expected' })
+            : response(structuredClone(snapshot)),
+    });
+    await api.fetchInboxThread('thread-1');
+    await api.sendInboxMessage({ itemId: 'thread-1', itemType: 'thread', text: 'Olá' });
+    snapshot = detail([{ ...saved, id: 'other-send', external_id: 'different' }]);
+    const stale = await api.fetchInboxThread('thread-1', 'thread', { force: true });
+    assert.equal(stale.item.messages.length, 2, 'an unrelated message with identical text does not replace the accepted bubble');
+    assert.equal(stale.item.messages[1].local_send_state, 'accepted');
+    snapshot = detail([...snapshot.item.messages, { ...saved, external_id: 'expected' }]);
+    const fresh = await api.fetchInboxThread('thread-1', 'thread', { force: true });
+    assert.equal(fresh.item.messages.length, 2);
+    assert.equal(fresh.item.messages[1].id, saved.id);
+}
+
+async function rollbackKeepsIncoming() {
+    let resolveSend;
+    let snapshot = detail([]);
+    const api = load('lib/inbox/inboxApi.ts', {}, {
+        fetch: async (_url, init) => init?.method === 'POST'
+            ? new Promise(resolve => { resolveSend = resolve; })
+            : response(snapshot),
+    });
+    await api.fetchInboxThread('thread-1');
+    const send = api.sendInboxMessage({ itemId: 'thread-1', itemType: 'thread', text: 'Olá' });
+    snapshot = detail([{ id: 'incoming', text: 'Resposta', sender_type: 'client' }]);
+    await api.fetchInboxThread('thread-1', 'thread', { force: true });
+    resolveSend({ ok: false, status: 422, json: async () => ({ error: 'Rejected', send_state: 'failed' }) });
+    await assert.rejects(send, /Rejected/);
+    const messages = api.getCachedInboxThread('thread-1', 'thread').item.messages;
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].id, 'incoming');
 }
 
 async function lostResponse() {
@@ -452,10 +517,13 @@ async function humanAgentDetailRoute() {
     await cacheRace(true);
     await cacheRace(false);
     await incomingDuringSend();
+    await queuedSendAndStaleHistory();
+    await acceptedBeforeHistory();
+    await rollbackKeepsIncoming();
     await persistenceRetry(0);
     await persistenceRetry(1);
     await persistenceRetry(2);
     await persistenceRetry(3);
     await persistenceRetry(1, false);
-    console.log('Inbox send: 13 regression scenarios passed');
+    console.log('Inbox send: 16 regression scenarios passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

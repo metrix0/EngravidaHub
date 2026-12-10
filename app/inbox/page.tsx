@@ -40,11 +40,13 @@ import {
     addClientNote,
     fetchInboxThread,
     fetchInboxThreads,
+    getCachedInboxThread,
     fetchPreviousInboxConversation,
     finalizeInboxThread,
     sendInboxMessage,
     postInboxSend,
     InboxSendUncertainError,
+    type SendInboxMessageResponse,
     updateInboxThread,
 } from "@/lib/inbox/inboxApi";
 import {
@@ -131,22 +133,7 @@ const COMMON_EMOJIS = [
     "✅", "❌", "📅", "⏰", "📍", "📎", "📞", "💬",
 ];
 
-type PersistedSentMessage = {
-    id: string;
-    sender_type?: string | null;
-    sender_name?: string | null;
-    text?: string | null;
-    sent_at?: string | null;
-    sequence_index?: number | null;
-};
-
-type InboxSendResult = {
-    ok: true;
-    thread_id: string;
-    reopened: boolean;
-    message?: PersistedSentMessage | null;
-    messages?: PersistedSentMessage[];
-};
+type InboxSendResult = SendInboxMessageResponse;
 
 type PreparedAttachment = {
     ok: true;
@@ -361,12 +348,21 @@ export default function InboxPage() {
         }
     }, []);
 
-    const loadSelectedThread = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
+    const loadSelectedThread = useCallback(async ({
+        force = false,
+        cacheOnly = false,
+    }: { force?: boolean; cacheOnly?: boolean } = {}) => {
         if (
             selectedItemType === "thread" &&
             selectedId !== null &&
             selectedId === finalizingThreadIdRef.current
         ) {
+            return;
+        }
+
+        if (cacheOnly) {
+            const cached = selectedId && getCachedInboxThread(selectedId, selectedItemType);
+            if (cached) setSelectedThread(cached.item);
             return;
         }
 
@@ -407,7 +403,6 @@ export default function InboxPage() {
             }
 
             console.error("[inbox] failed to load selected thread", error);
-            setSelectedThread(null);
         } finally {
             if (requestId === selectedThreadRequestRef.current) {
                 setIsLoadingSelectedThread(false);
@@ -432,6 +427,7 @@ export default function InboxPage() {
     useEffect(() => {
         historyLoadedRef.current = false;
         setHistoryConversations([]);
+        setIsLoadingHistory(false);
         setHistoryBefore(null);
         setHasOlderConversations(false);
     }, [selectedId, selectedItemType]);
@@ -742,6 +738,11 @@ export default function InboxPage() {
             const messages = (result.messages ?? [result.message])
                 .map(mapPersistedSentMessage)
                 .filter((message) => message !== null);
+            if (!messages.length && selectedId && result.provider_external_id) {
+                const cached = getCachedInboxThread(selectedId, selectedItemType);
+                const sentMessage = cached?.item.messages.find(message => message.external_id === result.provider_external_id);
+                if (sentMessage) messages.push(sentMessage);
+            }
             void focusOpenThread(result.thread_id, messages);
             return;
         }
@@ -750,7 +751,7 @@ export default function InboxPage() {
             const lastMessage = result.messages?.[result.messages.length - 1] ?? null;
             const preview = getMessagePreview(lastMessage?.text ?? "");
 
-            if (sourceIsSelected || sentThreadIsSelected) await selection.reload();
+            if (sourceIsSelected || sentThreadIsSelected) void selection.reload();
 
             if (preview) {
                 setThreads((currentThreads) =>
@@ -775,7 +776,7 @@ export default function InboxPage() {
         const sentMessage = mapPersistedSentMessage(result.message);
 
         if (!sentMessage) {
-            if (sourceIsSelected || sentThreadIsSelected) await selection.reload();
+            if (sourceIsSelected || sentThreadIsSelected) void selection.reload({ force: true });
             return;
         }
 
@@ -821,7 +822,7 @@ export default function InboxPage() {
         catch (error) { console.error("[inbox] Unable to refresh confirmed send", error); }
     }
 
-    async function handleSendMessage(text: string, onVerifying: () => void) {
+    async function handleSendMessage(text: string, onVerifying: () => void, waitFor?: Promise<void>) {
         const itemId = selectedId;
         const itemType = selectedItemType;
         if (!itemId || !text.trim()) return;
@@ -831,6 +832,7 @@ export default function InboxPage() {
             itemType,
             text,
             onVerifying,
+            waitFor,
         });
 
         await applyConfirmedSendResult(result);
@@ -902,6 +904,7 @@ export default function InboxPage() {
         }
 
         setIsLoadingHistory(true);
+        const selection = sendSelectionRef.current;
 
         try {
             const response = await fetchPreviousInboxConversation({
@@ -909,6 +912,7 @@ export default function InboxPage() {
                 instagramUserId: selectedThread.instagram_user_id,
                 before: historyBefore,
             });
+            if (selection !== sendSelectionRef.current) return;
 
             historyLoadedRef.current = true;
 
@@ -926,7 +930,7 @@ export default function InboxPage() {
         } catch (error) {
             console.error("[inbox] failed to load previous conversation", error);
         } finally {
-            setIsLoadingHistory(false);
+            if (selection === sendSelectionRef.current) setIsLoadingHistory(false);
         }
     }
 
@@ -1507,7 +1511,7 @@ function ChatPanel({
     itemType: InboxItemType;
     composerId: string;
     displayMessages: InboxMessage[];
-    onSendMessage: (text: string, onVerifying: () => void) => Promise<void>;
+    onSendMessage: (text: string, onVerifying: () => void, waitFor?: Promise<void>) => Promise<void>;
     onSendAttachment: (file: File, onVerifying: () => void) => Promise<void>;
     onConfirmSend: (result: InboxSendResult) => Promise<void>;
     onFinalizeConversation: () => Promise<void>;
@@ -1526,6 +1530,7 @@ function ChatPanel({
     const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
     const [sendError, setSendError] = useState<string | null>(null);
     const [pendingConversations, setPendingConversations] = useState<Set<string>>(new Set());
+    const [uploadingConversations, setUploadingConversations] = useState<Set<string>>(new Set());
     const [verifyingConversations, setVerifyingConversations] = useState<Set<string>>(new Set());
     const [failedSends, setFailedSends] = useState<{
         id: string;
@@ -1645,15 +1650,29 @@ function ChatPanel({
 
         // The provider and history must receive messages in submission order.
         const previousSend = sendQueuesRef.current.get(composerId);
+        const onVerifying = () => setVerifyingConversations(current => new Set(current).add(composerId));
+        const textSend = text
+            ? onSendMessage(quote ? `Sobre “${quote}”\n\n${text}` : text, onVerifying, previousSend)
+            : null;
         const send = (previousSend ?? Promise.resolve()).then(async () => {
             let unsentText = text;
-            const onVerifying = () => setVerifyingConversations(current => new Set(current).add(composerId));
             try {
-                if (text) {
-                    await onSendMessage(quote ? `Sobre “${quote}”\n\n${text}` : text, onVerifying);
+                if (textSend) {
+                    await textSend;
                     unsentText = "";
                 }
-                if (attachment) await onSendAttachment(attachment, onVerifying);
+                if (attachment) {
+                    setUploadingConversations(current => new Set(current).add(composerId));
+                    try {
+                        await onSendAttachment(attachment, onVerifying);
+                    } finally {
+                        setUploadingConversations(current => {
+                            const next = new Set(current);
+                            next.delete(composerId);
+                            return next;
+                        });
+                    }
+                }
             } catch (error) {
                 const failure = {
                     id: crypto.randomUUID(),
@@ -2012,7 +2031,7 @@ function ChatPanel({
                             onClick={handleSubmit}
                             className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg bg-brand text-white shadow-sm transition-colors hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            {isSending && !hasDraft ? (
+                            {uploadingConversations.has(composerId) && !hasDraft ? (
                                 <LoaderCircle size={17} className="animate-spin" />
                             ) : (
                                 <Send size={17}/>
@@ -2672,7 +2691,7 @@ function CrmDataRow({
 }
 
 function mapPersistedSentMessage(
-    message: PersistedSentMessage | null | undefined,
+    message: InboxSendResult["message"],
 ): InboxMessage | null {
     if (!message?.id) return null;
 
@@ -2686,6 +2705,8 @@ function mapPersistedSentMessage(
 
     return {
         id: message.id,
+        external_id: message.external_id,
+        external_contact_id: message.external_contact_id,
         from: senderType === "client" ? "client" : "attendant",
         sender_type: senderType,
         sender_name: message.sender_name ?? null,
