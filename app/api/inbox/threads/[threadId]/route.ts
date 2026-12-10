@@ -406,12 +406,21 @@ async function loadConversationDetail({
         );
     }
 
-    const { data: messages, error: messagesError } = await supabase
-        .from("messages")
-        .select("*")
-        .eq("conversation_id", conversation.id)
-        .order("sent_at", { ascending: true })
-        .order("sequence_index", { ascending: true });
+    const historyBefore = conversation.started_at;
+    const [{ data: messages, error: messagesError }, thread, hasOlder] = await Promise.all([
+        supabase
+            .from("messages")
+            .select("*")
+            .eq("conversation_id", conversation.id)
+            .order("sent_at", { ascending: true })
+            .order("sequence_index", { ascending: true }),
+        findThreadForConversation(conversation),
+        hasOlderConversations({
+            clientId: conversation.client_id ?? null,
+            instagramUserId: conversation.instagram_user_id ?? null,
+            before: historyBefore,
+        }),
+    ]);
 
     if (messagesError) {
         return NextResponse.json(
@@ -420,7 +429,6 @@ async function loadConversationDetail({
         );
     }
 
-    const thread = await findThreadForConversation(conversation);
     if (
         (conversation.channel === "Instagram" || conversation.channel === "Facebook") &&
         thread?.status === "closed" &&
@@ -441,12 +449,6 @@ async function loadConversationDetail({
         }
     }
 
-    const historyBefore = conversation.started_at;
-    const hasOlder = await hasOlderConversations({
-        clientId: conversation.client_id ?? null,
-        instagramUserId: conversation.instagram_user_id ?? null,
-        before: historyBefore,
-    });
     const replyState = getReplyState(thread?.last_client_message_at ?? null);
     const canReply =
         Boolean(thread) &&

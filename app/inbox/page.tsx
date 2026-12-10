@@ -162,6 +162,9 @@ const scrollbarClass =
 export default function InboxPage() {
     const [filters, setFilters] = useState<ThreadFilters>(INITIAL_THREAD_FILTERS);
     const {status, channel: socialChannel, search, unreadOnly} = filters;
+    const [searchDraft, setSearchDraft] = useState(search);
+    const searchDraftRef = useRef(search);
+    const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [selectedItemType, setSelectedItemType] =
         useState<InboxItemType>("thread");
@@ -221,7 +224,11 @@ export default function InboxPage() {
         currentAttendant.is_online;
 
     function changeThreadFilters(next: Partial<ThreadFilters>) {
-        const nextFilters = {...threadListRef.current.filters, ...next};
+        if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+        const nextFilters = {...threadListRef.current.filters, search: searchDraftRef.current, ...next};
+        searchDraftRef.current = nextFilters.search;
+        setSearchDraft(nextFilters.search);
         threadListRef.current = {filters: nextFilters, pages: 0, total: 0, request: null};
         setIsLoadingThreads(true);
         setHasMoreThreads(false);
@@ -229,6 +236,10 @@ export default function InboxPage() {
         setLoadMoreError(false);
         setFilters(nextFilters);
     }
+
+    useEffect(() => () => {
+        if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    }, []);
 
     const loadThreads = useCallback(async ({
         append = false,
@@ -460,8 +471,12 @@ export default function InboxPage() {
     useEffect(() => {
         if (!canShowInbox) return;
 
-        void Promise.all([loadThreads({ showLoading: true }), loadQueueCount()]);
-    }, [canShowInbox, loadQueueCount, loadThreads]);
+        void loadThreads({ showLoading: true });
+    }, [canShowInbox, loadThreads]);
+
+    useEffect(() => {
+        if (canShowInbox) void loadQueueCount();
+    }, [canShowInbox, loadQueueCount]);
 
     useEffect(() => {
         if (!canShowInbox) return;
@@ -552,7 +567,7 @@ export default function InboxPage() {
         selectedThreadRequestRef.current += 1;
 
         const currentFilters = threadListRef.current.filters;
-        const filtersChanged = currentFilters.status !== "open" || currentFilters.search !== "";
+        const filtersChanged = currentFilters.status !== "open" || currentFilters.search !== "" || searchDraftRef.current !== "";
         if (filtersChanged) changeThreadFilters({status: "open", search: ""});
         setSelectedId(threadId);
         setSelectedItemType("thread");
@@ -1023,10 +1038,13 @@ export default function InboxPage() {
                             isPullingConversation={isPullingConversation}
                             onPullConversation={handlePullConversation}
                             onPullSocialConversation={handlePullSocialConversation}
-                            search={search}
+                            search={searchDraft}
                             onSearchChange={(value) => {
                                 forcedSelectionRef.current = null;
-                                changeThreadFilters({search: value});
+                                searchDraftRef.current = value;
+                                setSearchDraft(value);
+                                if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+                                searchTimerRef.current = setTimeout(() => changeThreadFilters({search: value}), value.trim() ? 250 : 0);
                             }}
                             conversations={visibleThreads}
                             hasMore={hasMoreThreads}
@@ -1036,7 +1054,7 @@ export default function InboxPage() {
                             selectedConversationId={selectedId ?? ""}
                             onSelectConversation={handleSelectThread}
                             onMarkUnread={(item) => void setConversationManualUnread(item, true)}
-                            isLoading={isLoadingThreads}
+                            isLoading={isLoadingThreads || searchDraft !== search}
                         />
 
                         {selectedId ? (

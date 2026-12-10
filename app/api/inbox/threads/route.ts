@@ -13,7 +13,8 @@ import type {
 
 const PAGE_SIZE_DEFAULT = 10;
 const MAX_FETCH = 5000;
-type ListWindow = { channel: "Instagram" | "Facebook"; from: number; size: number; search: string };
+type SearchPage = { ids: string[]; total: number };
+type ListWindow = { channel: "Instagram" | "Facebook"; from: number; size: number; searchPage?: SearchPage };
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
@@ -37,10 +38,29 @@ export async function GET(request: Request) {
 
     const channelParam = searchParams.get("channel");
     const channel = channelParam === "Instagram" || channelParam === "Facebook" ? channelParam : null;
-    const window: ListWindow | undefined = channel ? { channel, from: (page - 1) * pageSize, size: pageSize, search } : undefined;
+    const window: ListWindow | undefined = channel ? { channel, from: (page - 1) * pageSize, size: pageSize } : undefined;
     const unreadOnly = searchParams.get("unread") === "true";
     if (unreadOnly && !window) {
         return NextResponse.json({ error: "A social channel is required" }, { status: 400 });
+    }
+
+    const term = search.replace(/[%,()*"\\]/g, " ").trim().replace(/\s+/g, " ");
+    if (window && term) {
+        const { data, error } = await supabase.rpc("inbox_search_page", {
+            p_channel: window.channel,
+            p_closed: status === "closed",
+            p_unread: unreadOnly,
+            p_term: term,
+            p_offset: window.from,
+            p_limit: window.size,
+        });
+        if (error) {
+            return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+        }
+        window.searchPage = data as SearchPage;
+        if (!window.searchPage.ids.length) {
+            return NextResponse.json({ items: [], total: window.searchPage.total, page, page_size: pageSize });
+        }
     }
 
     const result = status === "closed" && !unreadOnly
@@ -85,9 +105,6 @@ async function loadThreads(attendantId: string, window?: ListWindow, unreadOnly 
     let query = supabase
         .from("thread")
         .select(`
-            client_search:clients(),
-            social_search:instagram_users!thread_instagram_user_id_fkey(),
-            attendant_search:attendants(),
             *,
             clients (
                 id,
@@ -177,15 +194,9 @@ async function loadThreads(attendantId: string, window?: ListWindow, unreadOnly 
     query = unreadOnly
         ? query.or("unread_count.gt.0,manually_unread.eq.true").or("status.eq.open,latest_conversation_id.not.is.null")
         : query.eq("status", "open");
-    query = window ? query.eq("channel", window.channel).range(window.from, window.from + window.size - 1) : query.eq("assigned_attendant_id", attendantId).limit(MAX_FETCH);
-    if (window?.search) {
-        const term = window.search.replace(/[%,()*"\\]/g, " ").trim().replace(/\s+/g, " ");
-        if (term) query = query
-            .or(["name", "phone", "state", "last_origin", "utm_campaign"].map(field => `${field}.ilike.*${term}*`).join(","), { referencedTable: "client_search" })
-            .or(`display_name.ilike.*${term}*,username.ilike.*${term}*`, { referencedTable: "social_search" })
-            .ilike("attendant_search.name", `*${term}*`)
-            .or(`client_search.not.is.null,social_search.not.is.null,attendant_search.not.is.null,last_message_text.ilike.*${term}*`);
-    }
+    query = window ? query.eq("channel", window.channel) : query.eq("assigned_attendant_id", attendantId).limit(MAX_FETCH);
+    if (window && !window.searchPage) query = query.range(window.from, window.from + window.size - 1);
+    if (window?.searchPage) query = query.in("id", window.searchPage.ids);
     const { data, error, count } = await query;
 
     if (error) {
@@ -211,7 +222,7 @@ async function loadThreads(attendantId: string, window?: ListWindow, unreadOnly 
                 true,
             );
         }),
-        total: count,
+        total: window?.searchPage?.total ?? count,
     };
 }
 
@@ -219,9 +230,6 @@ async function loadClosedConversations(attendantId: string, window?: ListWindow)
     let query = supabase
         .from("conversations")
         .select(`
-            client_search:clients(),
-            social_search:instagram_users!conversations_instagram_user_id_fkey(),
-            attendant_search:attendants(),
             id,
             client_id,
             instagram_user_id,
@@ -313,18 +321,12 @@ async function loadClosedConversations(attendantId: string, window?: ListWindow)
         .not("ended_at", "is", null)
         .order("last_message_at", { ascending: false, nullsFirst: false })
         .order("id", { ascending: false });
-    query = window ? query.eq("channel", window.channel).range(window.from, window.from + window.size - 1) : query.eq("attendant_id", attendantId).limit(MAX_FETCH);
+    query = window ? query.eq("channel", window.channel) : query.eq("attendant_id", attendantId).limit(MAX_FETCH);
+    if (window && !window.searchPage) query = query.range(window.from, window.from + window.size - 1);
     if (window) {
         query = query.eq("latest_thread.status", "closed");
     }
-    if (window?.search) {
-        const term = window.search.replace(/[%,()*"\\]/g, " ").trim().replace(/\s+/g, " ");
-        if (term) query = query
-            .or(["name", "phone", "state", "last_origin", "utm_campaign"].map(field => `${field}.ilike.*${term}*`).join(","), { referencedTable: "client_search" })
-            .or(`display_name.ilike.*${term}*,username.ilike.*${term}*`, { referencedTable: "social_search" })
-            .ilike("attendant_search.name", `*${term}*`)
-            .or(`client_search.not.is.null,social_search.not.is.null,attendant_search.not.is.null,last_message_text.ilike.*${term}*`);
-    }
+    if (window?.searchPage) query = query.in("id", window.searchPage.ids);
     const { data, error, count } = await query;
 
     if (error) {
@@ -343,7 +345,7 @@ async function loadClosedConversations(attendantId: string, window?: ListWindow)
             const latestThread = window ? normalizeRelation(row.latest_thread) : null;
             return mapClosedConversation(row, latestThread?.unread_count ?? 0, latestThread?.manually_unread ?? false, !!latestThread);
         }),
-        total: count,
+        total: window?.searchPage?.total ?? count,
     };
 }
 
