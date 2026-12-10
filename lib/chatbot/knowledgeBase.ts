@@ -1,7 +1,7 @@
 // lib/chatbot/knowledgeBase.ts
 
 // Source: Mensagens Prontas - META BUSINESS - atualizado jan 2026.md.
-// Keep this content verbatim: it is the chatbot's only technical knowledge source.
+// Approved knowledge from the source document and subsequent chatbot guidance.
 export const CHATBOT_KNOWLEDGE_SOURCE = String.raw`
 **RESPOSTAS ENGRAVIDA**
 
@@ -44,6 +44,8 @@ Quero saber mais sobre as opções para mulheres LGBTQIA+ se tornarem mães. (Ou
 •⁠  ⁠⁠bnm (se já sabe que tem parceiro, pergunta apenas: quais)
 
 **Significado das siglas:**
+
+**identificação do casal LGBTQIA+** \= Quando alguém perguntar sobre gravidez ou reprodução assistida para um casal homoafetivo ou LGBTQIA+ e o gênero das duas pessoas ainda não estiver claro, pergunte de forma acolhedora como cada uma se identifica antes de explicar as opções de tratamento. Não presuma o gênero nem a anatomia dos parceiros. Se necessário, esclareça quem pretende gestar e quais gametas pretendem utilizar. Não repita perguntas já respondidas.
 
 **rty** \= O método ROPA é um procedimento de reprodução assistida que atribui papel ativo às duas mulheres. Uma delas será a doadora de óvulos, ou seja, o bebê terá a carga genética dela, enquanto a outra mulher será a receptora do embrião, portanto a gestante, que dará à luz o bebê.
 
@@ -829,6 +831,8 @@ O pagamento antecipado é obrigatório aos sábados, pois temos uma grande deman
 **descong \=** Quando decidir engravidar, descongelaremos seus óvulos, fertilizaremos com o sêmen do seu parceiro formando embriões. Esse processo com a transferência do embrião para o seu útero teria hoje o valor de 5700 reais  e poderia  ser dividido em até 12x, com juros de 2% ao mês.
 
 **90dias \=** O tempo depende do perfil escolhido, mas normalmente tentamos conseguir os óvulos em até 90 dias.
+
+**ovodoação - o que é** \= A ovodoação é um tratamento de reprodução assistida em que são utilizados óvulos doados. Esses óvulos são fertilizados com sêmen em laboratório para formar embriões, que podem ser transferidos para o útero da pessoa que vai gestar. A indicação do tratamento depende da avaliação médica. Quando a pergunta for geral sobre ovodoação, explique primeiro o procedimento; informe prazos, valores ou chances apenas quando forem pertinentes à dúvida.
 
 **ovodoação** \= Para a maioria dos perfis de ovodoação, não há fila de espera. No entanto, dependendo das características desejadas e do tipo sanguíneo, o prazo pode variar, levando de alguns dias a até alguns meses em casos específicos.
 
