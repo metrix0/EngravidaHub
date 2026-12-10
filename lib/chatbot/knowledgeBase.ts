@@ -1,7 +1,7 @@
 // lib/chatbot/knowledgeBase.ts
 
 // Source: Mensagens Prontas - META BUSINESS - atualizado jan 2026.md.
-// Keep this content verbatim: it is the chatbot's only technical knowledge source.
+// Approved chatbot knowledge, including operational guidance and exclusions.
 export const CHATBOT_KNOWLEDGE_SOURCE = String.raw`
 **RESPOSTAS ENGRAVIDA**
 
@@ -66,11 +66,9 @@ Temos uma equipe de orçamento que busca sempre se ajustar à necessidade do cas
 **Respondeu a idade**
 
 \- As duas menores de 35  
-    \- Homofiv   
     \- Ert
 
 \- Uma delas é menor que 35  
-    \- Humo (diferente de HOMO)  
     \- Ert
 
 \- As duas são acima de  35  
@@ -85,7 +83,6 @@ Temos uma equipe de orçamento que busca sempre se ajustar à necessidade do cas
 
 **Significado das siglas:**
 
-**Homofiv** \= Nesse caso vocês poderiam fazer um ciclo de doação de óvulos (para mulheres que estão aguardando na fila como receptoras) e obterem um abatimento de 3 mil reais no tratamento de vocês (por cada uma que doar). Para doar é preciso estar saudável e ter entre 18 e 35 anos. Além de realizar um ato de amor, vocês podem obter um abatimento.
 
 **ERT** \= Temos clínicas em:  
 SP  👉 São Paulo (SP);  
@@ -100,7 +97,6 @@ AM 👉 Manaus (AM);
 ES 👉 Vitória (ES).  
 Qual dessas seria a unidade ideal pra você?
 
-**Humo** \= Nesse caso vocês poderiam fazer um ciclo de doação de óvulos (para mulheres que estão aguardando na fila como receptoras) e obterem um abatimento de 3 mil reais no tratamento de vocês. Para doar é preciso estar saudável e ter entre 18 e 35 anos. Além de realizar um ato de amor, vocês podem obter um abatimento.
 
 **Rig** \= Oferecemos uma ampla gama de doadores para que você possa escolher entre os mais variados perfis. Cada amostra doada passa por testes rigorosos para garantir a segurança e aumentar as taxas de sucesso de gravidez. Podem encontrar os perfis nesse link: [https://engravida.com.br/doadores](https://engravida.com.br/doadores)
 
@@ -222,7 +218,6 @@ O valor da consulta é de R$ 250,00 com pagamento antecipado ou R$ 300,00 no dia
 \- XXa  (colocar a idade da pessoa ex: 31a, 30a, etc)  
 \- 123  
 \- 234  
-\- Doar (trocar a idade que está na mensagem pela idade da mulher que está falando)  
 **De 33 a 42**  
 \- XXa  
 \- 123  
@@ -263,7 +258,6 @@ O valor da consulta é de R$ 250,00 com pagamento antecipado ou R$ 300,00 no dia
 **234 \=** Os valores informados são para pagamento à vista, podendo ser parcelados em até 12x, com juros de 2% ao mês.  
 No boleto ou PIX, é possível parcelar em até 12x sem juros, porém o tratamento é iniciado após o pagamento de algumas parcelas, normalmente a partir da oitava. Também é possível dar uma entrada ou pagar parte no cartão para iniciar antes. Nossa equipe de orçamento busca sempre se ajustar à necessidade do casal.
 
-**doar** \= Com (30 anos) você poderia fazer um ciclo de doação de óvulos  (para mulheres que estão aguardando na fila como receptoras) e obter um abatimento de 3 mil reais no seu tratamento. Para doar é preciso estar saudável e ter entre 18 e 35 anos. Além de realizar um ato de amor, você pode obter um abatimento.
 
 **345** \= A partir de 35 anos as chances começam a diminuir mais rapidamente.
 
@@ -505,6 +499,12 @@ Fabio Liberman: essa é a resposta pra lgbt, o que precisa fazer pra congelament
 
 **PERGUNTAS GERAIS**
 
+**encaminhamento de retornos e exames** \= Regra operacional obrigatória: se o cliente mencionar retorno de consulta ou exames, incluindo pedidos de retorno, envio de resultados ou entrega de exames, encaminhe imediatamente ao atendimento humano (intent=handoff), mesmo que não solicite um atendente explicitamente. Também encaminhe avisos solicitados por médicos e demandas de pacientes em tratamento, especialmente quando houver urgência. Não solicite esclarecimentos desnecessários, não ofereça agendamento de primeira avaliação e não interprete resultados de exames.
+
+**identificação do casal LGBTQIA+** \= Antes de explicar um tratamento para um casal homoafetivo ou LGBTQIA+, se a composição do casal não estiver clara, pergunte de forma acolhedora como ambas as pessoas se identificam quanto ao gênero. Não presuma o gênero dos parceiros nem sua anatomia. Se necessário, esclareça quem pretende gestar e quais gametas pretendem utilizar. Não repita perguntas já respondidas. Apresente somente as opções clínicas aprovadas correspondentes ao caso.
+
+**condições comerciais da doação** \= Não ofereça nem prometa descontos ou abatimentos em tratamentos associados à doação de óvulos ou outros gametas. Encaminhe dúvidas sobre condições comerciais da doação ao atendimento humano.
+
 **QUANDO JÁ RESPONDEMOS TODAS AS PERGUNTAS PODEMOS ENVIAR:**
 
 \- prox  
@@ -623,7 +623,6 @@ Fabio Liberman: essa é a resposta pra lgbt, o que precisa fazer pra congelament
    
 **gemeos** \= Se fizer a transferência de apenas um embrião, as chances de gêmeos são as mesmas que em uma gravidez espontânea.
 
-**depen \=** Dependendo da idade vocês poderiam fazer um ciclo de doação de óvulos (para mulheres que estão aguardando na fila como receptoras) e obterem um abatimento de 3 mil reais no tratamento de vocês (por cada uma que doar). Para doar é preciso estar saudável e ter entre 18 e 35 anos. Além de realizar um ato de amor, vocês podem obter um abatimento.
 
 **causas \=** Investigamos as causas e indicamos a medicação ou o tratamento mais adequado para cada caso.
 
@@ -632,9 +631,7 @@ O valor estimado da Relação Sexual Programada é de R$ 3.200,00.
 
 **ALGUNS ATALHOS:**
 
-Quando pergunta se a doação tem custo: 
 
-**custo \=** Você segue o caminho normal do seu tratamento e a parte da doação não tem custo algum. Você recebe ainda um abatimento de 3 mil reais no seu tratamento.
 
 Quando pergunta como é a consulta: 
 
@@ -790,7 +787,6 @@ Boa sorte\!
 
 **embrio** \= O tratamento de embriodoação tem o valor de 22.200 reais e existem diversas formas de pagamento e parcelamento possíveis.
 
-**abat** \= Com 30 anos é possível sim. Se tivermos alguma receptora com suas características para doar seus óvulos, você pode fazer um  ciclo para doação e teria um abatimento de 3 mil reais no tratamento.
 
 **eng \=** A Engravida existe há mais de 15 anos e já tivemos mais de 6 mil bebês nascidos\! Temos unidades hoje em São Paulo (SP), Campinas (SP), Bauru (SP), Juiz de Fora (MG), Belo Horizonte (MG), Rio de Janeiro (RJ), Salvador (BA), Brasília (DF), Manaus (AM) e Vitória (ES). Essa é uma de nossas unidades \- https://www.instagram.com/p/C4sywtqOEL9/
 
