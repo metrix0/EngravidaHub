@@ -322,7 +322,7 @@ async function answerWithKnowledgeSelection(
         const entries = ids.map((id) => knowledgeById.get(id));
         if (entries.some((entry) => !entry)) return fallback();
         if (result.intent === "answer" && !ids.length) return fallback();
-        if (result.intent !== "answer" && ids.length) return fallback();
+        if (result.intent !== "answer" && result.intent !== "clarify" && ids.length) return fallback();
 
         // Reject numerical claims and links that are not present in the cited
         // approved text. Context may contain the patient's own age, not clinic facts.
