@@ -1781,6 +1781,7 @@ function ChatPanel({
             </div>
 
             <ChatMessageList
+                transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}
                 messages={displayMessages}
                 isLoading={isLoading && !conversation}
                 skeleton={<ChatMessagesSkeleton />}

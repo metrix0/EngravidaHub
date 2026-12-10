@@ -33,8 +33,10 @@ type MenuPosition = {
 
 export default function InboxPrewrittenMessagesController({
     messageListRef,
+    transferThreadId,
 }: {
     messageListRef: RefObject<HTMLDivElement | null>;
+    transferThreadId?: string | null;
 }) {
     const pathname = usePathname();
     const isInbox = pathname === "/inbox" || pathname.startsWith("/inbox/");
@@ -42,7 +44,8 @@ export default function InboxPrewrittenMessagesController({
     const [composer, setComposer] = useState<ComposerElements | null>(null);
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState("");
-    const [messages, setMessages] = useState<PrewrittenMessage[]>([]);
+    const [baseMessages, setMessages] = useState<PrewrittenMessage[]>([]);
+    const [transferTemplate, setTransferTemplate] = useState<{ threadId: string; message: PrewrittenMessage } | null>(null);
     const [messagesLoading, setMessagesLoading] = useState(true);
     const [messagesError, setMessagesError] = useState<string | null>(null);
     const [sendingMessageId, setSendingMessageId] = useState<string | null>(null);
@@ -80,6 +83,36 @@ export default function InboxPrewrittenMessagesController({
         const id = setTimeout(load, 0);
         return () => { cancelled = true; clearTimeout(id); };
     }, [isInbox]);
+
+    // Resolve only the contextual template's data; insertion and sending remain unchanged.
+    const hasTransferTemplate = baseMessages.some(message => normalize(message.command) === "/whatsapp_novo");
+    useEffect(() => {
+        if (!isInbox || !transferThreadId || !hasTransferTemplate) return;
+        const controller = new AbortController();
+        void (async () => {
+            try {
+                const response = await fetch("/api/inbox/message-templates?threadId=" + encodeURIComponent(transferThreadId), {
+                    cache: "no-store", signal: controller.signal,
+                });
+                if (!response.ok) return;
+                const body: { templates?: PrewrittenMessage[] } = await response.json();
+                const message = body.templates?.[0];
+                if (!controller.signal.aborted && message) {
+                    setTransferTemplate({ threadId: transferThreadId, message });
+                }
+            } catch (error) {
+                if (!controller.signal.aborted) console.error("[inbox] WhatsApp template loading failed", error);
+            }
+        })();
+        return () => controller.abort();
+    }, [isInbox, transferThreadId, hasTransferTemplate]);
+
+    const messages = useMemo(() => {
+        if (!transferThreadId) return baseMessages;
+        return baseMessages.flatMap(message => normalize(message.command) !== "/whatsapp_novo"
+            ? [message]
+            : transferTemplate?.threadId === transferThreadId ? [transferTemplate.message] : []);
+    }, [baseMessages, transferThreadId, transferTemplate]);
 
     const filteredMessages = useMemo(() => {
         const trimmedQuery = query.trim();

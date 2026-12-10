@@ -1,11 +1,16 @@
 // lib/inbox/whatsappTransfer.ts
-export const WHATSAPP_TRANSFER_TEMPLATE_URL = "https://wa.me/5511949180394?text=Ol%C3%A1%21+Gostaria+de+continuar+meu+atendimento.";
+export const WHATSAPP_TRANSFER_TEMPLATE_URL = "https://hub.engravida.com.br/whatsapp";
+export const WHATSAPP_TRANSFER_SHORT_CODE = /^[A-Za-z0-9_-]{16}$/;
+const ZERO_WIDTH_ALPHABET = "\u200b\u200c\u200d\u2060";
 export const WHATSAPP_TRANSFER_TOKEN = /^[a-f0-9]{32}$/;
 
-// Each hexadecimal digit becomes an invisible Unicode variation selector.
+// Two zero-width format characters encode each hexadecimal digit; no variation selectors.
 export function encodeWhatsAppTransferToken(token: string) {
     if (!WHATSAPP_TRANSFER_TOKEN.test(token)) throw new Error("Invalid transfer token");
-    return "\u2063" + [...token].map(digit => String.fromCharCode(0xfe00 + parseInt(digit, 16))).join("") + "\u2063";
+    return "\u2063" + [...token].map(digit => {
+        const value = parseInt(digit, 16);
+        return ZERO_WIDTH_ALPHABET[value >> 2] + ZERO_WIDTH_ALPHABET[value & 3];
+    }).join("") + "\u2063";
 }
 
 export function buildWhatsAppTransferUrl(number: string, channel?: string | null, token?: string) {
