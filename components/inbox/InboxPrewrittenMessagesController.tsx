@@ -153,7 +153,7 @@ export default function InboxPrewrittenMessagesController({
 
         function syncComposer() {
             const textarea = container!.querySelector<HTMLTextAreaElement>(
-                'textarea[placeholder="Responder como atendente..."], textarea[placeholder="Janela de 24h encerrada"]',
+                'textarea[placeholder="Responder como atendente..."], textarea[placeholder="Janela de 24h encerrada"], textarea[placeholder="Janela de 7 dias encerrada"]',
             );
             const shortcutButton = container!.querySelector<HTMLButtonElement>(
                 'button[title="Template"], button[title="Mensagens prontas"]',

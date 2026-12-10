@@ -21,11 +21,11 @@ import {
 import type { InboxItemType } from "@/types/inbox";
 import { runInboxSendRequest, pendingInboxSendResponse } from "@/lib/inbox/sendRequest";
 import { WHATSAPP_TRANSFER_TEMPLATE_URL } from "@/lib/inbox/whatsappTransfer";
+import { getInboxReplyState } from "@/lib/inbox/replyWindow";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ATTACHMENT_BUCKET = "inbox-attachments";
 const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 const ATTACHMENT_URL_TTL_SECONDS = 24 * 60 * 60;
@@ -359,10 +359,8 @@ async function executeSend({
         ? new Date(thread.last_client_message_at).getTime()
         : 0;
     const windowAgeMs = lastClientMessageAt ? Date.now() - lastClientMessageAt : null;
-    const localWindowOpen =
-        lastClientMessageAt > 0 &&
-        windowAgeMs !== null &&
-        windowAgeMs <= RESPONSE_WINDOW_MS;
+    const replyState = getInboxReplyState(thread.last_client_message_at ?? null, isZernioThread);
+    const localWindowOpen = replyState.canReply;
     const bypassed =
         TEST_MODE && BYPASS_LOCAL_WINDOW_IN_TEST_MODE && !localWindowOpen;
 
@@ -373,12 +371,12 @@ async function executeSend({
         bypassed,
     };
 
-    log("Local 24-hour window check", debug.local_window);
+    log("Local response window check", { ...debug.local_window, human_agent: replyState.humanAgent });
 
     if (!localWindowOpen && !bypassed) {
         return errorResponse(
             409,
-            "The 24-hour response window has expired",
+            isZernioThread ? "The 7-day response window has expired" : "The 24-hour response window has expired",
             debug,
             startedAt,
         );
@@ -523,6 +521,7 @@ async function executeSend({
                 const zernioMessage = await sendZernioInboxMessage({
                     conversationId: zernioConversationId,
                     accountId: zernioAccountId,
+                    humanAgent: replyState.humanAgent,
                     attachmentUrl: signedData.signedUrl,
                     attachmentType: getZernioAttachmentType(
                         attachment.mimeType,
@@ -566,6 +565,7 @@ async function executeSend({
                     const zernioMessage = await sendZernioInboxMessage({
                         conversationId: zernioConversationId,
                         accountId: zernioAccountId,
+                        humanAgent: replyState.humanAgent,
                         message: part,
                     });
 
@@ -643,6 +643,7 @@ async function executeSend({
             const zernioMessage = await sendZernioInboxMessage({
                 conversationId: zernioConversationId,
                 accountId: zernioAccountId,
+                humanAgent: replyState.humanAgent,
                 message: messageParts[0] ?? text,
             });
 

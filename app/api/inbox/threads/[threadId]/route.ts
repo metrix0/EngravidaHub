@@ -14,7 +14,7 @@ import type {
     InboxThreadDetailResponse,
 } from "@/types/inbox";
 
-const WHATSAPP_WINDOW_MS = 24 * 60 * 60 * 1000;
+import { getInboxReplyState } from "@/lib/inbox/replyWindow";
 
 export async function GET(
     request: Request,
@@ -271,7 +271,7 @@ async function loadThreadDetail({
                 .or(`channel.in.(Instagram,Facebook),assigned_attendant_id.eq.${attendantId}`)
             : Promise.resolve(),
     ]);
-    const replyState = getReplyState(thread.last_client_message_at);
+    const replyState = getInboxReplyState(thread.last_client_message_at, thread.channel === "Instagram" || thread.channel === "Facebook" || thread.source === "zernio");
 
     const response: InboxThreadDetailResponse = {
         item: {
@@ -449,7 +449,7 @@ async function loadConversationDetail({
         }
     }
 
-    const replyState = getReplyState(thread?.last_client_message_at ?? null);
+    const replyState = getInboxReplyState(thread?.last_client_message_at ?? null, thread?.channel === "Instagram" || thread?.channel === "Facebook" || thread?.source === "zernio");
     const canReply =
         Boolean(thread) &&
         thread?.status === "closed" &&
@@ -936,24 +936,6 @@ function normalizeChannel(value: string | null): InboxChannel {
     }
 
     return "WhatsApp";
-}
-
-function getReplyState(lastClientMessageAt: string | null) {
-    if (!lastClientMessageAt) {
-        return {
-            canReply: false,
-            windowEndsAt: null,
-        };
-    }
-
-    const windowEndsAt = new Date(
-        new Date(lastClientMessageAt).getTime() + WHATSAPP_WINDOW_MS,
-    );
-
-    return {
-        canReply: windowEndsAt.getTime() > Date.now(),
-        windowEndsAt: windowEndsAt.toISOString(),
-    };
 }
 
 function formatConversationLabel(startedAt: string, endedAt: string | null) {

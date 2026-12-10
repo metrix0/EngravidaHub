@@ -1921,7 +1921,7 @@ function ChatPanel({
                         }}
                         placeholder={
                             conversation && !canReply
-                                ? "Janela de 24h encerrada"
+                                ? (conversation.channel === "Instagram" || conversation.channel === "Facebook" ? "Janela de 7 dias encerrada" : "Janela de 24h encerrada")
                                 : quote
                                 ? "Escreva uma resposta..."
                                 : "Responder como atendente..."
