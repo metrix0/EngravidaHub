@@ -90,12 +90,22 @@ export default function InboxPrewrittenMessagesController({
 
         const normalizedQuery = normalize(trimmedQuery);
 
-        return messages.filter((message) => {
-            return (
-                normalize(message.command).startsWith(normalizedQuery) ||
-                normalize(message.text).includes(normalizedQuery.slice(1))
-            );
-        });
+        const exactMatches: PrewrittenMessage[] = [];
+        const commandMatches: PrewrittenMessage[] = [];
+        const textMatches: PrewrittenMessage[] = [];
+
+        for (const message of messages) {
+            const command = normalize(message.command);
+            if (command === normalizedQuery) {
+                exactMatches.push(message);
+            } else if (command.startsWith(normalizedQuery)) {
+                commandMatches.push(message);
+            } else if (normalize(message.text).includes(normalizedQuery.slice(1))) {
+                textMatches.push(message);
+            }
+        }
+
+        return [...exactMatches, ...commandMatches, ...textMatches];
     }, [query, messages]);
 
     const sendImmediately = useCallback(async (message: PrewrittenMessage) => {
