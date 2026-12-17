@@ -1039,6 +1039,10 @@ export default function InboxPage() {
         <main data-inbox-page className="flex h-screen w-screen overflow-hidden bg-white text-slate-900">
             <style>{`
                 body:has([data-inbox-page]) button[aria-label="Abrir chats e assistente IA"] {
+                    transition: bottom 220ms ease, background-color 150ms ease, box-shadow 150ms ease, scale 150ms ease;
+                }
+
+                body:has([data-inbox-page] [data-inbox-layout][data-customer-panel-open="true"]) button[aria-label="Abrir chats e assistente IA"] {
                     bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
                 }
 
@@ -1084,7 +1088,8 @@ export default function InboxPage() {
                 }
 
                 @media (prefers-reduced-motion: reduce) {
-                    [data-inbox-layout], [data-inbox-customer-column] {
+                    [data-inbox-layout], [data-inbox-customer-column],
+                    body:has([data-inbox-page]) button[aria-label="Abrir chats e assistente IA"] {
                         transition: none;
                     }
                 }
@@ -1899,7 +1904,7 @@ function ChatPanel({
                             onClick={onSchedule}
                             title="Agendar"
                             aria-label="Agendar"
-                            className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand/90 max-sm:w-9 max-sm:px-0"
+                            className="flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand/90 max-sm:w-9 max-sm:px-0"
                         >
                             <CalendarCheck size={15}/>
                             <span className="hidden sm:inline">Agendar</span>
@@ -1912,7 +1917,7 @@ function ChatPanel({
                         title="Tags"
                         aria-label="Tags"
                         onClick={onOpenTags}
-                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         <Tag size={16}/>
                     </button>
@@ -1925,7 +1930,7 @@ function ChatPanel({
                             if (!itemId) return;
                             openFloatingConversation({type: itemType, id: itemId});
                         }}
-                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         <Pin size={16} className={"rotate-45 "}/>
                     </button>
@@ -1937,7 +1942,7 @@ function ChatPanel({
                             title="Transferir atendimento"
                             aria-label="Transferir atendimento"
                             onClick={onTransferConversation}
-                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <ArrowLeftRight size={16}/>
                         </button>
@@ -1949,7 +1954,7 @@ function ChatPanel({
                             disabled={!canFinalize || !itemId || isFinalizingConversation || isSending}
                             title="Finalizar conversa"
                             onClick={() => void onFinalizeConversation()}
-                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {isFinalizingConversation ? (
                                 <LoaderCircle size={16} className="animate-spin"/>
@@ -1967,7 +1972,7 @@ function ChatPanel({
                             aria-expanded={customerPanelOpen}
                             aria-controls="inbox-customer-panel"
                             onClick={onToggleCustomerPanel}
-                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                            className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
                         >
                             {customerPanelOpen ? <PanelRightClose size={16}/> : <PanelRightOpen size={16}/>}
                         </button>
@@ -2622,9 +2627,9 @@ function ChatPanelSkeleton() {
                     <Skeleton className="h-6 w-10 rounded-full" />
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-1">
-                    <Skeleton className="h-9 w-20 rounded-lg max-sm:w-9" />
+                    <Skeleton className="h-8 w-20 rounded-lg max-sm:w-9" />
                     {Array.from({length: 5}, (_, index) => (
-                        <Skeleton key={index} className="h-9 w-9 rounded-lg" />
+                        <Skeleton key={index} className="h-8 w-9 rounded-lg" />
                     ))}
                 </div>
             </div>
