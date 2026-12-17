@@ -231,7 +231,7 @@ export default function LeadsPage() {
                         <div><h2 className="text-lg font-bold">Leads captados</h2><p className="mt-1 text-sm text-slate-500">{loading ? "Contatos e primeira conversão" : data ? formatCount(data.total_rows) + " contatos" : "Contatos e primeira conversão"}</p></div>
                         <SearchFilter value={search} onChange={(value) => { setSearch(value); setPage(1); }} placeholder="Buscar por nome ou telefone..." />
                     </div>
-                    {loading ? <LeadsTableSkeleton columns={leadColumns} count={7} minWidth={1000} /> : <DataTable columns={leadColumns} rows={data?.rows ?? []} getRowKey={(row) => row.id} onRowClick={setSelectedLead} emptyMessage={emptyMessage} minWidth={1000} cardPadding={false} />}
+                    {loading ? <LeadsTableSkeleton columns={leadColumns} count={7} minWidth={1000} /> : <DataTable columns={leadColumns} rows={data?.rows ?? []} getRowKey={(row) => row.id} onRowClick={(row) => setSelectedLead(row)} emptyMessage={emptyMessage} minWidth={1000} cardPadding={false} />}
                     {!loading && data && data.total_rows > LEADS_PAGE_SIZE && <div className="mt-4 flex justify-end"><Pagination currentPage={page} totalPages={Math.ceil(data.total_rows / LEADS_PAGE_SIZE)} onPageChange={setPage} activeTone="brand" /></div>}
                 </Card>
             </div>
