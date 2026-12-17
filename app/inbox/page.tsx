@@ -1360,7 +1360,7 @@ function ConversationListPanel({
             <div
                 key={`${channel}:${status}:${unreadOnly}:${search}`}
                 ref={listRef}
-                className={`min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 ${scrollbarClass}`}
+                className={`min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 ${scrollbarClass}`}
             >
                 {isLoading && <ConversationItemsSkeleton />}
 
@@ -1423,7 +1423,7 @@ function ConversationListItem({
             data-manually-unread={conversation.manually_unread ? "true" : undefined}
             type="button"
             onClick={onClick}
-            className={`grid w-full cursor-pointer grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-2 rounded-2xl border px-3 py-3.5 text-left transition-colors ${
+            className={`grid w-full cursor-pointer grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-0 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
                 active
                     ? "border-brand bg-brand-soft/50 shadow-sm"
                     : "border-slate-200 bg-white hover:bg-slate-50"
@@ -1434,40 +1434,35 @@ function ConversationListItem({
                 <ChannelBadge channel={conversation.channel} avatarOverlay />
             </span>
 
-            <div className="min-w-0">
-                <div
-                    title={conversation.name}
-                    className="truncate font-bold text-slate-950"
-                >
-                    {conversation.name}
-                </div>
-
-                <div
-                    title={conversation.preview}
-                    className="mt-1 truncate text-sm text-slate-500"
-                >
-                    {conversation.preview}
-                </div>
-            </div>
-
-            <div className="relative flex min-h-12 min-w-20 items-start justify-end self-stretch">
-                <span
-                    className={`whitespace-nowrap text-xs font-medium ${
-                        active ? "text-brand" : "text-slate-500"
-                    }`}
-                >
-                    {conversation.time}
-                </span>
-
-                {conversation.unread ? (
+            <div className="col-span-2 min-w-0">
+                <div className="flex min-w-0 items-center gap-2">
+                    <div title={conversation.name} className="min-w-0 flex-1 truncate text-sm font-bold text-slate-950">
+                        {conversation.name}
+                    </div>
                     <span
-                        className="absolute right-0 bottom-0 h-5 min-w-5 whitespace-nowrap rounded-full bg-brand px-1 text-center text-xs/5 font-bold tabular-nums text-white"
+                        title={conversation.time}
+                        className={`shrink-0 whitespace-nowrap text-xs font-medium ${
+                            active ? "text-brand" : "text-slate-500"
+                        }`}
                     >
-                        {conversation.unread}
+                        {compactConversationTime(conversation.time)}
                     </span>
-                ) : conversation.manually_unread ? (
-                    <div className="absolute right-0 bottom-0 size-5 rounded-full bg-brand" aria-label="Não lida" />
-                ) : null}
+                </div>
+
+                <div className="mt-0.5 flex min-h-5 min-w-0 items-center gap-2">
+                    <div title={conversation.preview} className="min-w-0 flex-1 truncate text-sm text-slate-500">
+                        {conversation.preview}
+                    </div>
+                    {conversation.unread ? (
+                        <span className="h-5 min-w-5 shrink-0 whitespace-nowrap rounded-full bg-brand px-1 text-center text-xs/5 font-bold tabular-nums text-white">
+                            {conversation.unread}
+                        </span>
+                    ) : conversation.manually_unread ? (
+                        <div className="size-5 shrink-0 rounded-full bg-brand" aria-label="Não lida" />
+                    ) : conversation.can_mark_unread ? (
+                        <span className="size-5 shrink-0" aria-hidden="true" />
+                    ) : null}
+                </div>
             </div>
         </button>
         {!conversation.unread && !conversation.manually_unread && conversation.can_mark_unread && (
@@ -1476,11 +1471,16 @@ function ConversationListItem({
                 aria-label="Marcar como não lida"
                 title="Marcar como não lida"
                 onClick={onMarkUnread}
-                className="absolute right-[13px] bottom-[15px] size-5 cursor-pointer rounded-full border border-slate-400 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-slate-100"
+                className="absolute right-[13px] bottom-[11px] size-5 cursor-pointer rounded-full border border-slate-400 bg-transparent opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:border-slate-600"
             />
         )}
         </div>
     );
+}
+
+function compactConversationTime(time: string) {
+    if (time === "há menos de 1 min" || time === "agora") return "Agora";
+    return time.replace(/^(\d+)\s+min$/, "$1m").replace(/^(\d+)\s+([hd])$/, "$1$2");
 }
 
 function ChatPanel({
@@ -1709,36 +1709,29 @@ function ChatPanel({
     return (
         <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-0">
             <div
-                className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-5 pb-3">
+                className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-100 px-3 pb-3">
                 <button
                     type="button"
                     disabled={!clientId}
                     onClick={onOpenClientProfile}
                     title={clientId ? `Abrir perfil de ${headerName}` : undefined}
-                    className={`flex min-w-0 items-center gap-4 text-left ${
+                    className={`flex min-w-0 items-center gap-2 text-left ${
                         clientId
                             ? "cursor-pointer transition-opacity hover:opacity-80"
                             : "cursor-default"
                     }`}
                 >
-                    <div className="shrink-0">
+                    <span className="relative inline-flex w-9 shrink-0">
                         <InitialsAvatar name={headerName}/>
-                    </div>
+                        <ChannelBadge channel={headerChannel} avatarOverlay />
+                    </span>
 
-                    <div className="min-w-0">
-                        <div className="flex min-w-0 items-center gap-2">
-                            <div
-                                title={headerName}
-                                className="truncate whitespace-nowrap text-xl font-bold text-slate-950"
-                            >
-                                {headerName}
-                            </div>
-                            <ChannelBadge channel={headerChannel} />
-                        </div>
+                    <div title={headerName} className="min-w-0 truncate text-base font-bold text-slate-950">
+                        {headerName}
                     </div>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-3">
+                <div className="flex shrink-0 items-center gap-2">
                     <span
                         className={`whitespace-nowrap rounded-xl px-3 py-2 text-xs font-bold ${
                             conversation?.status === "closed"
@@ -2105,13 +2098,16 @@ function CustomerPanel({
                         ? "cursor-pointer transition-opacity hover:opacity-80"
                         : "cursor-default"
                 }`}>
-                <div className="flex min-w-0 items-center gap-4">
-                    <InitialsAvatar name={headerName}/>
+                <div className="flex min-w-0 items-center gap-2">
+                    <span className="relative inline-flex w-9 shrink-0">
+                        <InitialsAvatar name={headerName}/>
+                        {headerConversation && <ChannelBadge channel={headerChannel} avatarOverlay />}
+                    </span>
 
                     <div className="min-w-0">
                         <div
                             title={headerName}
-                            className="truncate font-bold text-slate-950"
+                            className="truncate text-sm font-bold text-slate-950"
                         >
                             {headerName}
                         </div>
@@ -2126,14 +2122,9 @@ function CustomerPanel({
                                         : conversation.phone ?? "Sem telefone"}
                                 </div>
 
-                                <div className="flex gap-3">
-                                    <div className="mt-1 flex items-center gap-1.5 text-sm text-slate-500">
-                                        <MapPin size={13}/>
-                                        <span className="truncate">{conversation.unit_name ?? "Sem unidade"}</span>
-                                    </div>
-                                    <div className="mt-2">
-                                        <ChannelBadge channel={headerChannel}/>
-                                    </div>
+                                <div className="mt-1 flex min-w-0 items-center gap-1.5 text-sm text-slate-500">
+                                    <MapPin size={13} className="shrink-0"/>
+                                    <span className="truncate">{conversation.unit_name ?? "Sem unidade"}</span>
                                 </div>
                             </>
                         ) : (
@@ -2373,22 +2364,23 @@ function ConversationListSkeleton() {
 
 function ConversationItemsSkeleton() {
     return (
-        <div className={`min-h-0 flex-1 space-y-3 overflow-hidden pr-1 ${scrollbarClass}`}>
+        <div className={`min-h-0 flex-1 space-y-2 overflow-hidden pr-1 ${scrollbarClass}`}>
             {Array.from({length: 8}).map((_, index) => (
                 <div
                     key={index}
-                    className="grid w-full grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-3.5"
+                    className="grid w-full grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-0 rounded-2xl border border-slate-200 bg-white px-3 py-2.5"
                 >
                     <Skeleton className="h-9 w-9 rounded-full" />
 
-                    <div className="flex min-w-0 flex-col gap-2">
-                        <Skeleton className="h-4 w-32 max-w-full rounded-lg" />
-                        <Skeleton className="h-3.5 w-full rounded-lg" />
-                    </div>
-
-                    <div className="flex min-h-12 min-w-20 flex-col items-end justify-between self-stretch">
-                        <Skeleton className="h-3 w-10 rounded-lg" />
-                        <Skeleton className="h-5 w-5 rounded-full" />
+                    <div className="col-span-2 min-w-0">
+                        <div className="flex h-5 items-center justify-between gap-2">
+                            <Skeleton className="h-4 w-32 max-w-full rounded-lg" />
+                            <Skeleton className="h-3 w-8 shrink-0 rounded-lg" />
+                        </div>
+                        <div className="mt-0.5 flex h-5 items-center gap-2">
+                            <Skeleton className="h-3.5 min-w-0 flex-1 rounded-lg" />
+                            <Skeleton className="h-5 w-5 shrink-0 rounded-full" />
+                        </div>
                     </div>
                 </div>
             ))}
@@ -2449,16 +2441,16 @@ function formatAttachmentSize(bytes: number) {
 function ChatPanelSkeleton() {
     return (
         <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-0">
-            <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-5 pb-3">
-                <div className="flex min-w-0 items-center gap-4">
-                    <Skeleton className="h-11 w-11 rounded-full" />
+            <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-100 px-3 pb-3">
+                <div className="flex min-w-0 items-center gap-2">
+                    <Skeleton className="h-9 w-9 rounded-full" />
 
                     <div className="min-w-0">
-                        <Skeleton className="h-6 w-40 rounded-lg" />
+                        <Skeleton className="h-5 w-40 max-w-full rounded-lg" />
                     </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-3">
+                <div className="flex shrink-0 items-center gap-2">
                     <Skeleton className="h-9 w-28 rounded-xl" />
                     <Skeleton className="h-9 w-16 rounded-xl" />
                     <Skeleton className="h-11 w-11 rounded-xl" />
@@ -2632,7 +2624,7 @@ function ChannelBadge({
                     : "gap-1.5 rounded-lg px-2 py-1 text-xs font-bold"
             }`}
         >
-            <ChannelIcon channel={channel}/>
+            <ChannelIcon channel={channel} avatarOverlay={avatarOverlay}/>
             {avatarOverlay && (
                 <span className="sr-only">{channel === "Facebook" ? "Messenger" : channel}</span>
             )}
@@ -2640,7 +2632,7 @@ function ChannelBadge({
     );
 }
 
-function ChannelIcon({channel}: { channel: InboxChannel }) {
+function ChannelIcon({channel, avatarOverlay}: { channel: InboxChannel; avatarOverlay: boolean }) {
     if (channel === "WhatsApp") {
         return <FaWhatsapp size={14}/>;
     }
@@ -2649,7 +2641,7 @@ function ChannelIcon({channel}: { channel: InboxChannel }) {
         return <FaInstagram size={14}/>;
     }
 
-    return <FaFacebookF size={13}/>;
+    return <FaFacebookF size={avatarOverlay ? 10 : 13}/>;
 }
 
 function PanelBlock({
