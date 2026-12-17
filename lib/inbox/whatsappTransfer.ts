@@ -4,12 +4,7 @@ export const WHATSAPP_TRANSFER_SHORT_CODE = /^[A-Za-z0-9_-]{16}$/;
 export const WHATSAPP_TRANSFER_PREVIEW_ORIGIN = "https://preview-engravida.vercel.app";
 export const WHATSAPP_TRANSFER_MESSAGE_PARAM = "mensagem";
 const DEFAULT_WHATSAPP_NUMBER = "5511949180394";
-const WHATSAPP_TRANSFER_MESSAGES = new Map([
-    ["fiv", "(4) Gostaria de agendar uma consulta."],
-    ["congelamento", "(3) Gostaria de agendar uma consulta."],
-    ["lgbt", "(1) Gostaria de agendar uma consulta."],
-    ["laqueadura", "(2) Gostaria de agendar uma consulta."],
-]);
+const WHATSAPP_APPOINTMENT_MESSAGE = "Gostaria de agendar uma consulta.";
 const WHATSAPP_TRANSFER_VARIANTS = new Map([
     ["/whatsapp_novo", ""],
     ["/whatsapp_novo_fiv", "fiv"],
@@ -58,7 +53,9 @@ export function buildWhatsAppTransferUrl(
     if (!/^[1-9]\d{9,14}$/.test(number)) throw new Error("Invalid WhatsApp destination");
     const source = channel === "Facebook" ? "Messenger" : channel === "Instagram" ? "Instagram" : null;
     const marker = source && token ? encodeWhatsAppTransferToken(token) : "";
-    const message = variant ? WHATSAPP_TRANSFER_MESSAGES.get(variant) : undefined;
+    const message = variant && WHATSAPP_TRANSFER_VARIANTS.has("/whatsapp_novo_" + variant)
+        ? WHATSAPP_APPOINTMENT_MESSAGE
+        : undefined;
     const text = message
         ? message + marker
         : "Olá!" + marker + (source

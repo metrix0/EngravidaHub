@@ -54,25 +54,26 @@ export async function GET(request: NextRequest) {
         // Personalize only the configured URLs so administrators can override any template.
         const usesConfiguredUrl = (template: { command: string; text: string }) =>
             template.text === getWhatsAppTransferTemplateUrl(template.command);
-        if (templates.some(usesConfiguredUrl)) {
-            const { data: code, error: linkError } = await supabase.rpc("whatsapp_transfer_prepare", {
-                p_thread: threadId, p_token: randomBytes(16).toString("hex"),
+        const configuredTemplates = templates.filter(usesConfiguredUrl);
+        if (configuredTemplates.length) {
+            const { data: links, error: linkError } = await supabase.rpc("whatsapp_transfer_prepare_templates", {
+                p_thread: threadId,
+                p_tokens: Object.fromEntries(configuredTemplates.map(({ command }) => [command, randomBytes(16).toString("hex")])),
             });
             if (linkError) return failure("Não foi possível gerar o link do WhatsApp.", 500);
-            if (typeof code !== "string") return failure("Conversa social não encontrada.", 404);
-            let previewToken: string | undefined;
+            if (!Array.isArray(links) || !links.length) return failure("Conversa social não encontrada.", 404);
+            const linksByCommand = new Map<string, { short_code: string; token: string }>(
+                links.map(link => [link.template_command, link]),
+            );
             const isPreview = process.env.VERCEL_ENV === "preview"
                 || process.env.NODE_ENV === "development"
                 || request.nextUrl.origin === WHATSAPP_TRANSFER_PREVIEW_ORIGIN;
-            if (isPreview && templates.some(template => template.command !== "/whatsapp_novo" && usesConfiguredUrl(template))) {
-                const { data: link, error: tokenError } = await supabase.from("whatsapp_transfer_links")
-                    .select("token").eq("short_code", code).eq("thread_id", threadId).single();
-                if (tokenError || !link?.token) return failure("Não foi possível gerar o link do WhatsApp.", 500);
-                previewToken = link.token;
-            }
-            templates = templates.map(template => usesConfiguredUrl(template)
-                ? { ...template, text: getWhatsAppTransferTemplateUrl(template.command, code, previewToken) ?? template.text }
-                : template);
+            templates = templates.map(template => {
+                const link = linksByCommand.get(template.command);
+                if (!link) return template;
+                const text = getWhatsAppTransferTemplateUrl(template.command, link.short_code, isPreview ? link.token : undefined);
+                return { ...template, text: text ?? template.text };
+            });
         }
         return NextResponse.json({ templates }, { headers });
     }

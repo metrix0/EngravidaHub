@@ -18,12 +18,8 @@ assert.equal(buildWhatsAppTransferUrl(number).searchParams.get("text"), "Olá! G
 assert.throws(() => encodeWhatsAppTransferToken("bad"));
 assert.throws(() => buildWhatsAppTransferUrl("bad"));
 const code = "1234567890abcdef";
-for (const [variant, text] of [
-    ["fiv", "(4) Gostaria de agendar uma consulta."],
-    ["congelamento", "(3) Gostaria de agendar uma consulta."],
-    ["lgbt", "(1) Gostaria de agendar uma consulta."],
-    ["laqueadura", "(2) Gostaria de agendar uma consulta."],
-]) {
+const text = "Gostaria de agendar uma consulta.";
+for (const variant of ["fiv", "congelamento", "lgbt", "laqueadura"]) {
     const command = "/whatsapp_novo_" + variant;
     const direct = new URL(getWhatsAppTransferTemplateUrl(command)!);
     assert.equal(direct.origin, "https://wa.me");
