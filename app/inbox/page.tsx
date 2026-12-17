@@ -1481,7 +1481,7 @@ function ConversationListItem({
                         {conversation.preview}
                     </div>
                     {conversation.unread ? (
-                        <span className="h-5 min-w-5 shrink-0 whitespace-nowrap rounded-full bg-brand px-1 text-center text-[10px]/5 font-bold tabular-nums text-white">
+                        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-brand px-1 text-[10px] font-bold leading-none tabular-nums text-white">
                             {conversation.unread}
                         </span>
                     ) : conversation.manually_unread ? (
