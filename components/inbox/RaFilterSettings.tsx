@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { LoaderCircle, PencilLine, Plus, Trash2, X } from "lucide-react";
+import { CalendarCheck2, LoaderCircle, PencilLine, Plus, Trash2, X } from "lucide-react";
 import { DataTable, DropdownSelect, Modal, SearchFilter, Skeleton, type DataTableColumn } from "@/components";
 import FilterButton from "@/components/ui/FilterButton";
 import { SCHEDULING_TIME_OPTIONS } from "@/lib/scheduling/options";
@@ -231,9 +231,9 @@ export default function RaFilterSettings() {
     ];
 
     return (
-        <section className="mt-10">
+        <section id="inbox-settings-ra" className="mt-10">
             <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-xl font-bold text-slate-900">Filtro de RA</h2>
+                <h2 className="flex items-center gap-2.5 text-xl font-bold text-slate-900"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-green-soft text-green"><CalendarCheck2 size={19} aria-hidden="true" /></span>Filtro de RA</h2>
                 <button type="button" disabled={!filter || loading} onClick={() => openEditor(unitFilter)} className={primary}><Plus size={16} />Nova regra</button>
             </header>
             <div className="mb-4 flex flex-wrap items-center gap-3">

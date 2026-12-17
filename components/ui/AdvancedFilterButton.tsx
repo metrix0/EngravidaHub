@@ -14,7 +14,9 @@ export type AdvancedFilterSection = {
     title: string;
     options: AdvancedFilterOption[];
     values: string[];
-    onChange: (values: string[]) => void;
+    onChange?: (values: string[]) => void;
+    defaultValues?: string[];
+    emptyLabel?: string;
     multi?: boolean;
 };
 
@@ -24,6 +26,8 @@ type AdvancedFilterButtonProps = {
     sections: AdvancedFilterSection[];
     widthClassName?: string;
     dropdownWidthClassName?: string;
+    onOpen?: () => void;
+    onApply?: (values: Record<string, string[]>) => void;
 };
 
 export default function AdvancedFilterButton({
@@ -32,6 +36,8 @@ export default function AdvancedFilterButton({
     sections,
     widthClassName = "w-[150px]",
     dropdownWidthClassName = "w-[320px]",
+    onOpen,
+    onApply,
 }: AdvancedFilterButtonProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
 
@@ -41,7 +47,7 @@ export default function AdvancedFilterButton({
     >({});
 
     const activeCount = sections.reduce(
-        (total, section) => total + section.values.length,
+        (total, section) => total + (section.defaultValues && section.values.length === section.defaultValues.length && section.values.every((value) => section.defaultValues!.includes(value)) ? 0 : section.values.length),
         0
     );
 
@@ -73,6 +79,7 @@ export default function AdvancedFilterButton({
     function handleToggleOpen() {
         if (!open) {
             setDraftValuesBySection(buildDraftValues(sections));
+            onOpen?.();
         }
         setOpen((current) => !current);
     }
@@ -91,8 +98,9 @@ export default function AdvancedFilterButton({
     }
 
     function applySelection() {
-        for (const section of sections) {
-            section.onChange(draftValuesBySection[section.id] ?? []);
+        if (onApply) onApply(draftValuesBySection);
+        else for (const section of sections) {
+            section.onChange?.(draftValuesBySection[section.id] ?? []);
         }
 
         setOpen(false);
@@ -102,9 +110,10 @@ export default function AdvancedFilterButton({
         const emptyDrafts: Record<string, string[]> = {};
 
         for (const section of sections) {
-            emptyDrafts[section.id] = [];
-            section.onChange([]);
+            emptyDrafts[section.id] = section.defaultValues ?? [];
+            if (!onApply) section.onChange?.(emptyDrafts[section.id]);
         }
+        onApply?.(emptyDrafts);
 
         setDraftValuesBySection(emptyDrafts);
         setOpen(false);
@@ -115,6 +124,7 @@ export default function AdvancedFilterButton({
             <button
                 type="button"
                 onClick={handleToggleOpen}
+                aria-expanded={open}
                 className={`flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-600 shadow-sm transition hover:bg-selection focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 ${activeCount > 0 ? "!border-brand !bg-brand text-white" : `${open ? "!bg-slate-200 hover:!bg-selection" : ""}`}`}
             >
                 <span className="flex shrink-0 items-center text-current">
@@ -144,6 +154,7 @@ export default function AdvancedFilterButton({
                                 </div>
 
                                 <div className="space-y-1">
+                                    {section.options.length === 0 && section.emptyLabel && <p className="px-3 py-2 text-sm text-slate-500">{section.emptyLabel}</p>}
                                     {section.options.map((option) => {
                                         const selected = draftValues.includes(option.value);
 

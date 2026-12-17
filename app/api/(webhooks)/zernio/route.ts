@@ -10,6 +10,8 @@ import {
     type ParsedZernioMessage,
 } from "@/lib/importers/zernio/parseZernioWebhook";
 import { supabase } from "@/lib/supabase/client";
+import { validateDownloadedAttachment } from "@/lib/importers/zernio/validateAttachment";
+import { shouldHandleSocialChatbotMessage, handleSocialChatbotMessage } from "@/lib/chatbot/socialChatbot";
 import {
     getZernioWebhookSigningKey,
     isZernioConfigured,
@@ -162,6 +164,10 @@ export async function POST(request: Request) {
         const thread = { id: saved.thread_id };
         const instagramUser = { id: saved.instagram_user_id };
         const messageId = saved.message.id;
+
+        if (event === "message.received" && asRecord(payload)?.test !== true && shouldHandleSocialChatbotMessage(parsedMessage)) {
+            after(() => handleSocialChatbotMessage(thread.id, messageId, parsedMessage));
+        }
 
         if (parsedMessage.attachment) {
             after(() =>
@@ -329,6 +335,7 @@ async function persistIncomingAttachment({
         attachment,
         channel,
     });
+    validateDownloadedAttachment(file, response.headers.get("content-type"), mimeType);
     const name = sanitizeFileName(
         attachment.name ?? defaultFileName(attachment.type, mimeType),
     );

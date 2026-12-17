@@ -2,10 +2,11 @@
 "use client";
 
 import Image from "next/image";
-import { Download, FileAudio, FileText, LoaderCircle, Reply } from "lucide-react";
+import { Download, ExternalLink, FileAudio, FileText, LoaderCircle, Reply } from "lucide-react";
 import { useState } from "react";
 
 import { isPreservedMessageText } from "@/lib/messages/preservedMessage";
+import { parseInstagramReelMessage } from "@/lib/messages/instagramReel";
 
 export type SharedChatMessage = {
     id: string;
@@ -139,6 +140,20 @@ export function ChatMessageContent({
     attachmentMessage?: ReturnType<typeof parseAttachmentMessage>;
 }) {
     if (isPreservedMessageText(message.text)) return null;
+
+    const reel = !attachmentMessage ? parseInstagramReelMessage(message.text) : null;
+    if (reel) {
+        return (
+            <div className="min-w-0">
+                {reel.caption ? <p className="mb-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{reel.caption}</p> : null}
+                <a href={reel.url} target="_blank" rel="noopener noreferrer"
+                    className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${isAttendant ? "border-white/20 bg-white/10 hover:bg-white/15" : "border-slate-200 bg-slate-50 hover:bg-slate-100"}`}>
+                    <ExternalLink size={16} className="shrink-0" aria-hidden="true" />
+                    <span>Abrir Reel no Instagram</span>
+                </a>
+            </div>
+        );
+    }
 
     return attachmentMessage ? (
         <AttachmentContent

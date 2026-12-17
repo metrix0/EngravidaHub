@@ -10,6 +10,7 @@ import type {
     InboxThreadListItem,
     InboxThreadsResponse,
 } from "@/types/inbox";
+import { applyInboxTagChanges, type InboxTagChange } from "@/lib/inbox/tagAssignments";
 
 export const INBOX_THREAD_CACHE_CHANGED_EVENT =
     "inbox-thread-cache-changed";
@@ -92,6 +93,22 @@ export function getCachedInboxThread(itemId: string, itemType: InboxItemType) {
     return cached ? cloneThreadResponse(cached) : null;
 }
 
+/** Preserve confirmed tag changes in cached lists/details, without touching pending sends. */
+export function updateCachedInboxContactTag(change: InboxTagChange) {
+    for (const [key, response] of threadDetailCache) {
+        if (response.item.instagram_user_id !== change.contactId) continue;
+        threadDetailCache.set(key, { ...response, item: applyInboxTagChanges(response.item, [change]) });
+        threadDetailFreshUntil.delete(key);
+    }
+    for (const [key, entry] of threadListCache) {
+        threadListCache.set(key, {
+            response: { ...entry.response, items: entry.response.items.map((item) => applyInboxTagChanges(item, [change])) },
+            // Tagged-filter membership may have changed, so always revalidate.
+            freshUntil: 0,
+        });
+    }
+}
+
 function getThreadListCacheKey(params: URLSearchParams) {
     return params.toString();
 }
@@ -103,8 +120,10 @@ export async function fetchInboxThreads({
     pageSize,
     channel,
     unreadOnly,
+    tagId,
 }: {
-    channel?: "Instagram" | "Facebook";
+    channel?: "all" | "Instagram" | "Facebook";
+    tagId?: string | null;
     unreadOnly?: boolean;
     status: InboxStatus;
     search: string;
@@ -116,6 +135,7 @@ export async function fetchInboxThreads({
     params.set("status", status);
     if (channel) params.set("channel", channel);
     if (unreadOnly) params.set("unread", "true");
+    if (tagId) params.set("tag_id", tagId);
     params.set("page", String(page));
     params.set("page_size", String(pageSize));
 
