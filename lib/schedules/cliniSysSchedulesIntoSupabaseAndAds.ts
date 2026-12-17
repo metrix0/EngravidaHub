@@ -563,6 +563,11 @@ async function sendAttendanceConversion({
         return { meta: skipped, google: skipped };
     }
 
+    const procedure = normalizeProcedureMatchText(schedule.procedure_name);
+    const attendanceActionSource = /\bpresencial\b/.test(procedure) && !/\bon\s?line\b/.test(procedure)
+        ? "physical_store"
+        : "other";
+
     const event: DerivedAdEvent = {
         type: "attendance",
         meta_event_name: "FindLocation",
@@ -578,6 +583,7 @@ async function sendAttendanceConversion({
             email: client.email,
             schedule_id: scheduleId,
             client_id: client.id,
+            attendance_action_source: attendanceActionSource,
         }),
     });
     const google = await sendScheduleConversionOnce({

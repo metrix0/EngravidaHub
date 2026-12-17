@@ -15,6 +15,7 @@ type SendMetaEventsInput = {
 
     schedule_id?: string | null;
     client_id?: string | null;
+    attendance_action_source?: "physical_store" | "other";
 };
 
 type ClientTracking = {
@@ -61,6 +62,7 @@ export async function sendMetaEvents({
                                          conversation_ended_at,
                                          schedule_id,
                                          client_id,
+                                         attendance_action_source,
                                      }: SendMetaEventsInput) {
     if (events.length === 0) {
         return {
@@ -166,7 +168,7 @@ export async function sendMetaEvents({
                 ),
                 event_id: `${sourceId}:${event.type}`,
 
-                action_source: event.type === "attendance" ? "physical_store" : "chat",
+                action_source: event.type === "attendance" ? (attendance_action_source ?? "other") : "chat",
 
                 user_data: userData,
 

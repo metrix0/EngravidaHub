@@ -89,6 +89,9 @@ jobs:
       - name: Official budget PDF regression checks
         run: node --import tsx scripts/test-orcamentos.ts
 
+      - name: Attendance conversion regression checks
+        run: node scripts/test-attendance-first-evaluation.mjs
+
       - name: Build
         run: pnpm build
 
