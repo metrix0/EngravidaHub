@@ -1,7 +1,7 @@
 // app/api/inbox/message-templates/route.ts
 import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { WHATSAPP_TRANSFER_TEMPLATE_URL } from "@/lib/inbox/whatsappTransfer";
+import { getWhatsAppTransferTemplateUrl, WHATSAPP_TRANSFER_COMMANDS, WHATSAPP_TRANSFER_PREVIEW_ORIGIN } from "@/lib/inbox/whatsappTransfer";
 import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 import { supabase } from "@/lib/supabase/client";
 
@@ -46,20 +46,35 @@ export async function GET(request: NextRequest) {
         const access = await getServerTabAccess("inbox");
         if (access.ok === false) return failure(access.error, access.status);
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(threadId)) return failure("Conversa inválida.", 400);
-        const { data: template, error } = await supabase.from("inbox_message_templates")
-            .select("id,command,text").eq("command", "/whatsapp_novo").maybeSingle();
+        const { data, error } = await supabase.from("inbox_message_templates")
+            .select("id,command,text").in("command", WHATSAPP_TRANSFER_COMMANDS);
         if (error) return failure(error.message, 500);
-        if (!template) return NextResponse.json({ templates: [] });
-        // Preserve manual edits to the ordinary template; personalize only the configured transfer URL.
-        if (template.text !== WHATSAPP_TRANSFER_TEMPLATE_URL) return NextResponse.json({ templates: [template] });
-        const { data: code, error: linkError } = await supabase.rpc("whatsapp_transfer_prepare", {
-            p_thread: threadId, p_token: randomBytes(16).toString("hex"),
-        });
-        if (linkError) return failure("Não foi possível gerar o link do WhatsApp.", 500);
-        if (typeof code !== "string") return failure("Conversa social não encontrada.", 404);
-        return NextResponse.json({ templates: [{ ...template, text: WHATSAPP_TRANSFER_TEMPLATE_URL + "/" + code }] }, {
-            headers: { "Cache-Control": "private, no-store" },
-        });
+        let templates = data ?? [];
+        const headers = { "Cache-Control": "private, no-store" };
+        // Personalize only the configured URLs so administrators can override any template.
+        const usesConfiguredUrl = (template: { command: string; text: string }) =>
+            template.text === getWhatsAppTransferTemplateUrl(template.command);
+        if (templates.some(usesConfiguredUrl)) {
+            const { data: code, error: linkError } = await supabase.rpc("whatsapp_transfer_prepare", {
+                p_thread: threadId, p_token: randomBytes(16).toString("hex"),
+            });
+            if (linkError) return failure("Não foi possível gerar o link do WhatsApp.", 500);
+            if (typeof code !== "string") return failure("Conversa social não encontrada.", 404);
+            let previewToken: string | undefined;
+            const isPreview = process.env.VERCEL_ENV === "preview"
+                || process.env.NODE_ENV === "development"
+                || request.nextUrl.origin === WHATSAPP_TRANSFER_PREVIEW_ORIGIN;
+            if (isPreview && templates.some(template => template.command !== "/whatsapp_novo" && usesConfiguredUrl(template))) {
+                const { data: link, error: tokenError } = await supabase.from("whatsapp_transfer_links")
+                    .select("token").eq("short_code", code).eq("thread_id", threadId).single();
+                if (tokenError || !link?.token) return failure("Não foi possível gerar o link do WhatsApp.", 500);
+                previewToken = link.token;
+            }
+            templates = templates.map(template => usesConfiguredUrl(template)
+                ? { ...template, text: getWhatsAppTransferTemplateUrl(template.command, code, previewToken) ?? template.text }
+                : template);
+        }
+        return NextResponse.json({ templates }, { headers });
     }
     const denied = await allowRead();
     if (denied) return denied;

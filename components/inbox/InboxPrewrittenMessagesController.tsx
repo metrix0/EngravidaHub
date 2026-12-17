@@ -12,6 +12,7 @@ import {
 import {createPortal} from "react-dom";
 import {LoaderCircle, Send} from "lucide-react";
 import {usePathname} from "next/navigation";
+import {WHATSAPP_TRANSFER_COMMANDS} from "@/lib/inbox/whatsappTransfer";
 
 export type PrewrittenMessage = {
     id: string;
@@ -45,7 +46,7 @@ export default function InboxPrewrittenMessagesController({
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [baseMessages, setMessages] = useState<PrewrittenMessage[]>([]);
-    const [transferTemplate, setTransferTemplate] = useState<{ threadId: string; message: PrewrittenMessage } | null>(null);
+    const [transferTemplates, setTransferTemplates] = useState<{ threadId: string; messages: PrewrittenMessage[] } | null>(null);
     const [messagesLoading, setMessagesLoading] = useState(true);
     const [messagesError, setMessagesError] = useState<string | null>(null);
     const [sendingMessageId, setSendingMessageId] = useState<string | null>(null);
@@ -84,8 +85,7 @@ export default function InboxPrewrittenMessagesController({
         return () => { cancelled = true; clearTimeout(id); };
     }, [isInbox]);
 
-    // Resolve only the contextual template's data; insertion and sending remain unchanged.
-    const hasTransferTemplate = baseMessages.some(message => normalize(message.command) === "/whatsapp_novo");
+    const hasTransferTemplate = baseMessages.some(message => WHATSAPP_TRANSFER_COMMANDS.includes(message.command));
     useEffect(() => {
         if (!isInbox || !transferThreadId || !hasTransferTemplate) return;
         const controller = new AbortController();
@@ -96,9 +96,8 @@ export default function InboxPrewrittenMessagesController({
                 });
                 if (!response.ok) return;
                 const body: { templates?: PrewrittenMessage[] } = await response.json();
-                const message = body.templates?.[0];
-                if (!controller.signal.aborted && message) {
-                    setTransferTemplate({ threadId: transferThreadId, message });
+                if (!controller.signal.aborted) {
+                    setTransferTemplates({ threadId: transferThreadId, messages: body.templates ?? [] });
                 }
             } catch (error) {
                 if (!controller.signal.aborted) console.error("[inbox] WhatsApp template loading failed", error);
@@ -109,10 +108,15 @@ export default function InboxPrewrittenMessagesController({
 
     const messages = useMemo(() => {
         if (!transferThreadId) return baseMessages;
-        return baseMessages.flatMap(message => normalize(message.command) !== "/whatsapp_novo"
-            ? [message]
-            : transferTemplate?.threadId === transferThreadId ? [transferTemplate.message] : []);
-    }, [baseMessages, transferThreadId, transferTemplate]);
+        const personalized = transferTemplates?.threadId === transferThreadId
+            ? new Map(transferTemplates.messages.map(message => [message.id, message]))
+            : new Map();
+        return baseMessages.flatMap(message => {
+            if (!WHATSAPP_TRANSFER_COMMANDS.includes(message.command)) return [message];
+            const resolved = personalized.get(message.id);
+            return resolved ? [resolved] : [];
+        });
+    }, [baseMessages, transferThreadId, transferTemplates]);
 
     const filteredMessages = useMemo(() => {
         const trimmedQuery = query.trim();
