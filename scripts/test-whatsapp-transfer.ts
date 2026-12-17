@@ -1,6 +1,6 @@
 // scripts/test-whatsapp-transfer.ts
 import assert from "node:assert/strict";
-import { buildWhatsAppTransferUrl, encodeWhatsAppTransferToken } from "../lib/inbox/whatsappTransfer";
+import { buildWhatsAppTransferUrl, encodeWhatsAppTransferToken, getWhatsAppTransferTemplateUrl } from "../lib/inbox/whatsappTransfer";
 
 const token = "0123456789abcdef0123456789abcdef";
 const encoded = encodeWhatsAppTransferToken(token);
@@ -17,4 +17,27 @@ assert.match(buildWhatsAppTransferUrl(number, "Facebook", token).searchParams.ge
 assert.equal(buildWhatsAppTransferUrl(number).searchParams.get("text"), "Olá! Gostaria de continuar meu atendimento.");
 assert.throws(() => encodeWhatsAppTransferToken("bad"));
 assert.throws(() => buildWhatsAppTransferUrl("bad"));
-console.log("PASS WhatsApp transfer: Unicode round-trip, redirect, channel and fallback.");
+const code = "1234567890abcdef";
+const text = "Gostaria de agendar uma consulta.";
+for (const variant of ["fiv", "congelamento", "lgbt", "laqueadura"]) {
+    const command = "/whatsapp_novo_" + variant;
+    const direct = new URL(getWhatsAppTransferTemplateUrl(command)!);
+    assert.equal(direct.origin, "https://wa.me");
+    assert.equal(direct.pathname, "/" + number);
+    assert.equal(direct.searchParams.get("text"), text);
+    const short = new URL(getWhatsAppTransferTemplateUrl(command, code)!);
+    assert.equal(short.pathname, "/whatsapp/" + code);
+    assert.equal(short.searchParams.get("mensagem"), variant);
+    const preview = new URL(getWhatsAppTransferTemplateUrl(command, code, token)!);
+    assert.equal(preview.origin, "https://preview-engravida.vercel.app");
+    assert.equal(preview.pathname, "/api/whatsapp-transfer/" + token);
+    assert.equal(preview.searchParams.get("mensagem"), variant);
+    assert.equal(buildWhatsAppTransferUrl(number, null, undefined, variant).searchParams.get("text"), text);
+    for (const channel of ["Instagram", "Facebook"]) {
+        assert.equal(buildWhatsAppTransferUrl(number, channel, token, variant).searchParams.get("text"), text + encoded);
+    }
+}
+assert.equal(getWhatsAppTransferTemplateUrl("/whatsapp_novo", code, token), "https://hub.engravida.com.br/whatsapp/" + code);
+assert.equal(getWhatsAppTransferTemplateUrl("/whatsapp_outro", code), null);
+assert.equal(buildWhatsAppTransferUrl(number, null, undefined, "unknown").href, buildWhatsAppTransferUrl(number).href);
+console.log("PASS WhatsApp transfer: Unicode round-trip, variants, redirect, channel and fallback.");

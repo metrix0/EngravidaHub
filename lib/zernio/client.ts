@@ -261,6 +261,7 @@ export async function sendZernioInboxMessage({
     attachmentUrl,
     attachmentType,
     humanAgent = false,
+    signal,
 }: {
     conversationId: string;
     accountId: string;
@@ -268,6 +269,7 @@ export async function sendZernioInboxMessage({
     attachmentUrl?: string;
     attachmentType?: "image" | "video" | "audio" | "file";
     humanAgent?: boolean;
+    signal?: AbortSignal;
 }) {
     const normalizedConversationId = conversationId.trim();
     const normalizedAccountId = accountId.trim();
@@ -297,6 +299,7 @@ export async function sendZernioInboxMessage({
         )}/messages`,
         {
             method: "POST",
+            signal,
             body: JSON.stringify({
                 accountId: normalizedAccountId,
                 ...(humanAgent ? { messagingType: "MESSAGE_TAG", messageTag: "HUMAN_AGENT" } : {}),

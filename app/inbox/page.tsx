@@ -17,6 +17,8 @@ import {
     Mail,
     MessagesSquare,
     Paperclip, Pin,
+    PanelRightClose,
+    PanelRightOpen,
     Search,
     Send,
     ArrowLeftRight,
@@ -26,7 +28,12 @@ import {
 } from "lucide-react";
 import {FaFacebookF, FaFacebookMessenger, FaInstagram, FaWhatsapp} from "react-icons/fa6";
 
-import {Card, Skeleton} from "@/components";
+import {Badge, Card, Skeleton} from "@/components";
+import AdvancedFilterButton from "@/components/ui/AdvancedFilterButton";
+import InboxContactTagsDropdown from "@/components/inbox/InboxContactTagsDropdown";
+import { fetchInboxTags, setInboxContactTag } from "@/lib/inbox/tagsApi";
+import { applyInboxTagChanges, type InboxTagChange } from "@/lib/inbox/tagAssignments";
+import { getInboxTagColor } from "@/lib/inbox/tagColors";
 import {InitialsAvatar} from "@/components/conversations/InitialsAvatar";
 import {openClientProfile} from "@/components/clientes/PermanentClientProfilePanel";
 import { ChatMessageList } from "@/components/conversations/ChatMessageList";
@@ -40,6 +47,7 @@ import {
     addClientNote,
     fetchInboxThread,
     fetchInboxThreads,
+    updateCachedInboxContactTag,
     getCachedInboxThread,
     fetchPreviousInboxConversation,
     finalizeInboxThread,
@@ -66,6 +74,7 @@ import type {
     InboxItemType,
     InboxMessage,
     InboxStatus,
+    InboxTag,
     InboxThreadDetail,
     InboxThreadListItem,
 } from "@/types/inbox";
@@ -73,11 +82,13 @@ import type {
 type Conversation = InboxThreadDetail;
 
 const PAGE_SIZE = 50;
+const CUSTOMER_PANEL_STORAGE_KEY = "engravidahub:inbox:customer-panel-open";
 const LOAD_MORE_DISTANCE = 240;
-const INITIAL_THREAD_FILTERS: ThreadFilters = {status: "open", channel: "Instagram", search: "", unreadOnly: false};
+const INITIAL_THREAD_FILTERS: ThreadFilters = {status: "open", channel: "all", search: "", unreadOnly: false, tagId: null};
 type ThreadFilters = {
     status: InboxStatus;
-    channel: "Instagram" | "Facebook";
+    channel: "all" | "Instagram" | "Facebook";
+    tagId: string | null;
     search: string;
     unreadOnly: boolean;
 };
@@ -148,7 +159,13 @@ const scrollbarClass =
 
 export default function InboxPage() {
     const [filters, setFilters] = useState<ThreadFilters>(INITIAL_THREAD_FILTERS);
-    const {status, channel: socialChannel, search, unreadOnly} = filters;
+    const {status, channel: socialChannel, search, unreadOnly, tagId} = filters;
+    const [tagCatalog, setTagCatalog] = useState<InboxTag[]>([]);
+    const [tagCatalogError, setTagCatalogError] = useState<string | null>(null);
+    const [tagCatalogLoaded, setTagCatalogLoaded] = useState(false);
+    const [pendingTagChanges, setPendingTagChanges] = useState<InboxTagChange[]>([]);
+    const pendingTagChangesRef = useRef<InboxTagChange[]>([]);
+    const [tagAssignmentError, setTagAssignmentError] = useState<string | null>(null);
     const [searchDraft, setSearchDraft] = useState(search);
     const searchDraftRef = useRef(search);
     const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -168,6 +185,21 @@ export default function InboxPage() {
     });
     const [selectedThread, setSelectedThread] = useState<InboxThreadDetail | null>(null);
     const [schedulingPanelOpen, setSchedulingPanelOpen] = useState(false);
+    const [customerPanelOpen, setCustomerPanelOpen] = useState(false);
+
+    useEffect(() => {
+        try {
+            setCustomerPanelOpen(window.localStorage.getItem(CUSTOMER_PANEL_STORAGE_KEY) === "true");
+        } catch { /* Storage may be unavailable. Keep the default. */ }
+    }, []);
+
+    function toggleCustomerPanel() {
+        const next = !customerPanelOpen;
+        setCustomerPanelOpen(next);
+        try {
+            window.localStorage.setItem(CUSTOMER_PANEL_STORAGE_KEY, String(next));
+        } catch { /* The toggle still works for this session. */ }
+    }
     const [transferModalOpen, setTransferModalOpen] = useState(false);
 
     const [isLoadingThreads, setIsLoadingThreads] = useState(true);
@@ -209,6 +241,20 @@ export default function InboxPage() {
         !isLoadingCurrentAttendant &&
         !!currentAttendant &&
         currentAttendant.is_online;
+
+    const loadTagCatalog = useCallback(() => {
+        void fetchInboxTags().then(({ tags }) => {
+            setTagCatalog(tags);
+            setTagCatalogLoaded(true);
+            setTagCatalogError(null);
+        }).catch((error: unknown) => {
+            setTagCatalogError(error instanceof Error ? error.message : "Não foi possível carregar as tags.");
+        });
+    }, []);
+
+    useEffect(() => {
+        if (canShowInbox) loadTagCatalog();
+    }, [canShowInbox, loadTagCatalog]);
 
     function changeThreadFilters(next: Partial<ThreadFilters>) {
         if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -325,6 +371,11 @@ export default function InboxPage() {
         list.request = request;
         return request;
     }, [filters]);
+
+    const loadTagThreadsRef = useRef(loadThreads);
+    useLayoutEffect(() => {
+        loadTagThreadsRef.current = loadThreads;
+    }, [loadThreads]);
 
     const loadMoreThreads = useCallback(() => {
         void loadThreads({ append: true });
@@ -499,6 +550,7 @@ export default function InboxPage() {
             : null,
         onThreadChange: handleRealtimeThreadChange,
         onSelectedThreadChange: loadSelectedThread,
+        onTagsChange: loadTagCatalog,
     });
 
     async function setConversationManualUnread(item: InboxThreadListItem, manuallyUnread: boolean) {
@@ -546,11 +598,10 @@ export default function InboxPage() {
         );
     }
 
-    function handleStatusChange(nextStatus: InboxStatus) {
-        if (nextStatus === status && !unreadOnly) return;
-
+    function handleApplyFilters(next: Pick<ThreadFilters, "channel" | "status" | "tagId">) {
+        if (next.status === status && next.channel === socialChannel && next.tagId === tagId) return;
         forcedSelectionRef.current = null;
-        changeThreadFilters({status: nextStatus, unreadOnly: false});
+        changeThreadFilters({ ...next, unreadOnly: next.status === status && unreadOnly });
     }
 
     function handleToggleUnread() {
@@ -962,17 +1013,61 @@ export default function InboxPage() {
         canShowInbox && isLoadingThreads && threads.length === 0 && !selectedThread;
 
     const visibleThreads = useMemo(
-        () => unreadOnly ? threads.filter((thread) => thread.unread > 0 || thread.manually_unread) : threads,
-        [threads, unreadOnly],
+        () => threads.map((thread) => applyInboxTagChanges(thread, pendingTagChanges)).filter((thread) =>
+            (!unreadOnly || thread.unread > 0 || thread.manually_unread) &&
+            (!tagId || !pendingTagChanges.some((change) => change.contactId === thread.instagram_user_id && change.tag.id === tagId && !change.assigned)),
+        ),
+        [threads, unreadOnly, tagId, pendingTagChanges],
     );
 
     const selectedListThread =
-        threads.find((thread) => thread.id === selectedId) ?? null;
+        threads.find((thread) => thread.id === selectedId && thread.item_type === selectedItemType) ?? null;
 
     const selectedThreadMatchesSelection =
         !!selectedThread &&
         selectedThread.id === selectedId &&
         selectedThread.item_type === selectedItemType;
+
+    const taggableConversation = selectedThreadMatchesSelection ? selectedThread : selectedListThread;
+    const tagContactId = taggableConversation?.instagram_user_id ?? null;
+    const tagSource = selectedListThread ?? taggableConversation;
+    const headerTags = tagSource ? applyInboxTagChanges(tagSource, pendingTagChanges).tags ?? [] : [];
+    const selectedTagContactRef = useRef(tagContactId);
+    useLayoutEffect(() => {
+        selectedTagContactRef.current = tagContactId;
+    }, [tagContactId]);
+
+    async function toggleContactTag(tag: InboxTag, assigned: boolean) {
+        if (!tagContactId || pendingTagChangesRef.current.some((change) => change.contactId === tagContactId && change.tag.id === tag.id)) return;
+
+        const change: InboxTagChange = { contactId: tagContactId, tag, assigned };
+        pendingTagChangesRef.current = [...pendingTagChangesRef.current, change];
+        setPendingTagChanges(pendingTagChangesRef.current);
+        setTagAssignmentError(null);
+
+        try {
+            await setInboxContactTag(change.contactId, tag.id, assigned);
+            // Only commit the changed tag, never overwrite other tags or message state.
+            updateCachedInboxContactTag(change);
+            setThreads((current) => current.map((thread) => applyInboxTagChanges(thread, [change])));
+            setSelectedThread((current) => current ? applyInboxTagChanges(current, [change]) : current);
+            // Keep the optimistic overlay until the post-write refresh finishes.
+            await Promise.all([
+                loadTagThreadsRef.current(),
+                selectedTagContactRef.current === change.contactId
+                    ? sendSelectionRef.current.reload({ force: true })
+                    : Promise.resolve(),
+            ]);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "Não foi possível atualizar a tag.";
+            setTagAssignmentError(message);
+            // The overlay rolls back without reverting any other successful changes.
+            void loadTagThreadsRef.current();
+        } finally {
+            pendingTagChangesRef.current = pendingTagChangesRef.current.filter((entry) => entry !== change);
+            setPendingTagChanges(pendingTagChangesRef.current);
+        }
+    }
 
     const displayedMessages = useMemo<InboxMessage[]>(() => {
         return [
@@ -992,19 +1087,83 @@ export default function InboxPage() {
         selectedThreadMatchesSelection && selectedThread
             ? selectedThread.client_id
             : selectedListThread?.client_id ?? null;
+    const selectedProfileId = selectedClientId ?? (
+        taggableConversation?.instagram_user_id
+            ? `social:${taggableConversation.instagram_user_id}`
+            : null
+    );
 
     return (
-        <main className="flex h-screen w-screen overflow-hidden bg-white text-slate-900">
+        <main data-inbox-page className="flex h-screen w-screen overflow-hidden bg-white text-slate-900">
+            <style>{`
+                body:has([data-inbox-page]) button[aria-label="Abrir chats e assistente IA"] {
+                    transition: bottom 220ms ease, background-color 150ms ease, box-shadow 150ms ease, scale 150ms ease;
+                }
+
+                body:has([data-inbox-page] [data-inbox-layout][data-customer-panel-open="false"]) button[aria-label="Abrir chats e assistente IA"] {
+                    bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+                }
+
+                [data-inbox-customer-column] {
+                    transition: opacity 220ms ease, transform 220ms ease, visibility 220ms;
+                }
+
+                [data-inbox-customer-column][data-open="false"] {
+                    opacity: 0;
+                    visibility: hidden;
+                    pointer-events: none;
+                    transform: translateX(calc(100% + 12px));
+                }
+
+                @media (min-width: 1024px) {
+                    [data-inbox-layout] {
+                        grid-template-columns: minmax(282px, calc(22vw + 12px)) minmax(0, 1fr) 0px;
+                        column-gap: 0;
+                        transition: grid-template-columns 220ms ease;
+                    }
+
+                    [data-inbox-layout][data-customer-panel-open="true"] {
+                        grid-template-columns: minmax(282px, calc(22vw + 12px)) minmax(0, 1fr) max(297px, calc(22vw + 12px));
+                    }
+
+                    [data-inbox-list-column] {
+                        margin-right: 12px;
+                    }
+
+                    [data-inbox-customer-column] {
+                        overflow: hidden;
+                    }
+
+                    [data-inbox-customer-column][data-open="false"] {
+                        transform: none;
+                    }
+
+                    [data-inbox-customer-content] {
+                        width: max(285px, 22vw);
+                        height: 100%;
+                        margin-left: 12px;
+                    }
+                }
+
+                @media (prefers-reduced-motion: reduce) {
+                    [data-inbox-layout], [data-inbox-customer-column],
+                    body:has([data-inbox-page]) button[aria-label="Abrir chats e assistente IA"] {
+                        transition: none;
+                    }
+                }
+            `}</style>
             <SidePanel affectLayout={false} defaultExpanded={false}/>
 
             <section
-                className="flex h-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto gap-3 px-3 py-3 md:grid md:h-screen md:snap-none md:grid-cols-[minmax(270px,22vw)_minmax(420px,1fr)_minmax(285px,22vw)] md:overflow-x-visible"
+                data-inbox-layout
+                data-customer-panel-open={customerPanelOpen}
+                className="flex h-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto gap-3 px-3 py-3 md:grid md:h-screen md:snap-none md:grid-cols-[minmax(270px,22vw)_minmax(0,1fr)] md:overflow-x-visible"
             >
                 {isLoadingCurrentAttendant ? (
                     <>
                         <ConversationListSkeleton />
                         <ChatPanelSkeleton />
-                        <CustomerPanelSkeleton />
+                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><div data-inbox-customer-content><CustomerPanelSkeleton /></div></div>}
                     </>
                 ) : isNotLinkedToAttendant ? (
                     <InboxAccessState
@@ -1023,18 +1182,18 @@ export default function InboxPage() {
                     <>
                         <ConversationListSkeleton />
                         <ChatPanelSkeleton />
-                        <CustomerPanelSkeleton />
+                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><div data-inbox-customer-content><CustomerPanelSkeleton /></div></div>}
                     </>
                 ) : (
                     <>
                         <ConversationListPanel
                             channel={socialChannel}
-                            onChannelChange={(channel) => {
-                                if (channel === socialChannel) return;
-                                changeThreadFilters({channel});
-                            }}
                             status={status}
-                            onStatusChange={handleStatusChange}
+                            tagId={tagId}
+                            tagCatalog={tagCatalog}
+                            tagCatalogError={tagCatalogError}
+                            onOpenFilters={loadTagCatalog}
+                            onApplyFilters={handleApplyFilters}
                             unreadOnly={unreadOnly}
                             onToggleUnread={handleToggleUnread}
                             queueCount={queueCount}
@@ -1065,9 +1224,8 @@ export default function InboxPage() {
                             <>
                                 <ChatPanel
                                     conversation={selectedThreadMatchesSelection ? selectedThread : null}
-                                    headerConversation={
-                                        selectedThreadMatchesSelection ? selectedThread : selectedListThread
-                                    }
+                                    headerConversation={taggableConversation}
+                                    headerTags={headerTags}
                                     clientId={selectedClientId}
                                     itemId={selectedId}
                                     itemType={selectedItemType}
@@ -1082,6 +1240,17 @@ export default function InboxPage() {
                                     onConfirmSend={applyConfirmedSendResult}
                                     onFinalizeConversation={handleFinalizeConversation}
                                     onTransferConversation={() => setTransferModalOpen(true)}
+                                    tagContactId={tagContactId}
+                                    tagCatalog={tagCatalog}
+                                    tagCatalogLoaded={tagCatalogLoaded}
+                                    tagCatalogError={tagCatalogError}
+                                    pendingTagIds={pendingTagChanges.filter((change) => change.contactId === tagContactId).map((change) => change.tag.id)}
+                                    tagAssignmentError={tagAssignmentError}
+                                    onOpenTags={loadTagCatalog}
+                                    onToggleTag={toggleContactTag}
+                                    onSchedule={() => setSchedulingPanelOpen(true)}
+                                    customerPanelOpen={customerPanelOpen}
+                                    onToggleCustomerPanel={toggleCustomerPanel}
                                     canFinalize={
                                         selectedItemType === "thread" &&
                                         selectedThreadMatchesSelection &&
@@ -1092,24 +1261,37 @@ export default function InboxPage() {
                                     hasOlderConversations={hasOlderConversations}
                                     isLoadingHistory={isLoadingHistory}
                                     isLoading={isClientLoading}
+                                    canOpenClientProfile={Boolean(selectedProfileId)}
                                     onOpenClientProfile={() => {
-                                        if (selectedClientId) openClientProfile(selectedClientId);
+                                        if (selectedProfileId) openClientProfile(selectedProfileId);
                                     }}
                                 />
 
-                                <CustomerPanel
-                                    conversation={selectedThreadMatchesSelection ? selectedThread : null}
-                                    headerConversation={
-                                        selectedThreadMatchesSelection ? selectedThread : selectedListThread
-                                    }
-                                    clientId={selectedClientId}
-                                    onMoveStage={handleMoveStage}
-                                    onAddNote={handleAddNote}
-                                    onSchedule={() => setSchedulingPanelOpen(true)}
-                                    onOpenClientProfile={() => {
-                                        if (selectedClientId) openClientProfile(selectedClientId);
-                                    }}
-                                />
+                                <div
+                                    id="inbox-customer-panel"
+                                    data-inbox-customer-column
+                                    data-open={customerPanelOpen}
+                                    aria-hidden={!customerPanelOpen}
+                                    inert={!customerPanelOpen}
+                                    className="fixed inset-y-3 right-3 z-40 w-[min(320px,calc(100vw-24px))] min-h-0 min-w-0 lg:static lg:z-auto lg:w-auto"
+                                >
+                                    <div data-inbox-customer-content className="h-full">
+                                    <CustomerPanel
+                                        conversation={selectedThreadMatchesSelection ? selectedThread : null}
+                                        headerConversation={
+                                            selectedThreadMatchesSelection ? selectedThread : selectedListThread
+                                        }
+                                        clientId={selectedClientId}
+                                        onMoveStage={handleMoveStage}
+                                        onAddNote={handleAddNote}
+                                        onClose={toggleCustomerPanel}
+                                        canOpenClientProfile={Boolean(selectedProfileId)}
+                                        onOpenClientProfile={() => {
+                                            if (selectedProfileId) openClientProfile(selectedProfileId);
+                                        }}
+                                    />
+                                    </div>
+                                </div>
                             </>
                         ) : (
                             <>
@@ -1117,7 +1299,7 @@ export default function InboxPage() {
                                     Selecione uma conversa
                                 </div>
 
-                                <div className="rounded-2xl border border-slate-200 bg-white"/>
+                                {customerPanelOpen && <div className="hidden min-w-0 lg:block"><div data-inbox-customer-content className="rounded-2xl border border-slate-200 bg-white"/></div>}
                             </>
                         )}
                     </>
@@ -1187,9 +1369,12 @@ export default function InboxPage() {
 
 function ConversationListPanel({
                                    channel,
-                                   onChannelChange,
                                    status,
-                                   onStatusChange,
+                                   tagId,
+                                   tagCatalog,
+                                   tagCatalogError,
+                                   onOpenFilters,
+                                   onApplyFilters,
                                    unreadOnly,
                                    onToggleUnread,
                                    queueCount,
@@ -1209,10 +1394,13 @@ function ConversationListPanel({
                                    onMarkUnread,
                                    isLoading,
                                }: {
-    channel: "Instagram" | "Facebook";
-    onChannelChange: (channel: "Instagram" | "Facebook") => void;
+    channel: ThreadFilters["channel"];
     status: InboxStatus;
-    onStatusChange: (status: InboxStatus) => void;
+    tagId: string | null;
+    tagCatalog: InboxTag[];
+    tagCatalogError: string | null;
+    onOpenFilters: () => void;
+    onApplyFilters: (filters: Pick<ThreadFilters, "channel" | "status" | "tagId">) => void;
     unreadOnly: boolean;
     onToggleUnread: () => void;
     queueCount: number;
@@ -1248,11 +1436,31 @@ function ConversationListPanel({
     }, [conversations, hasMore, isLoading, isLoadingMore, loadMoreError, onLoadMore]);
 
     return (
-        <section className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden md:h-[calc(100%+var(--spacing)*3)] md:min-w-0">
-            <div className="mb-4 shrink-0">
+        <section data-inbox-list-column className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden md:h-[calc(100%+var(--spacing)*3)] md:min-w-0">
+            <div className="mb-4 flex shrink-0 items-center justify-between gap-2">
                 <h1 className="text-3xl font-bold tracking-tight text-slate-950">
                     Inbox
                 </h1>
+                <AdvancedFilterButton
+                    label="Filtros"
+                    widthClassName="w-[126px]"
+                    dropdownWidthClassName="w-[250px]"
+                    onOpen={onOpenFilters}
+                    onApply={(values) => onApplyFilters({
+                        channel: values.channel?.[0] === "Instagram" ? "Instagram" : values.channel?.[0] === "Facebook" ? "Facebook" : "all",
+                        status: values.status?.[0] === "closed" ? "closed" : "open",
+                        tagId: values.tags?.[0] ?? null,
+                    })}
+                    sections={[
+                        { id: "channel", title: "Canal", multi: false, defaultValues: ["all"], values: [channel], options: [
+                            { value: "all", label: "Todos os canais" }, { value: "Instagram", label: "Instagram" }, { value: "Facebook", label: "Messenger" },
+                        ] },
+                        { id: "status", title: "Status", multi: false, defaultValues: ["open"], values: [status], options: [
+                            { value: "open", label: "Abertas" }, { value: "closed", label: "Fechadas" },
+                        ] },
+                        { id: "tags", title: "Tags", multi: false, values: tagId ? [tagId] : [], options: tagCatalog.map((tag) => ({ value: tag.id, label: tag.name })), emptyLabel: tagCatalogError ?? "Nenhuma tag cadastrada." },
+                    ]}
+                />
             </div>
 
             {/* The pull workflow remains available in code for a future return. */}
@@ -1294,33 +1502,6 @@ function ConversationListPanel({
                 </div>
             </div>
 
-            <div className="mb-3 grid h-10 shrink-0 grid-cols-2 rounded-xl border border-slate-200 bg-white p-1" aria-label="Canal">
-                <InboxStatusButton active={channel === "Instagram"} onClick={() => onChannelChange("Instagram")}>
-                    <FaInstagram size={15} aria-hidden="true" />
-                    Instagram
-                </InboxStatusButton>
-                <InboxStatusButton active={channel === "Facebook"} onClick={() => onChannelChange("Facebook")}>
-                    <FaFacebookMessenger size={15} aria-hidden="true" />
-                    Messenger
-                </InboxStatusButton>
-            </div>
-
-            <div className="mb-4 grid h-10 shrink-0 grid-cols-2 rounded-xl border border-slate-200 bg-white p-1">
-                <InboxStatusButton
-                    active={!unreadOnly && status === "open"}
-                    onClick={() => onStatusChange("open")}
-                >
-                    Abertas
-                </InboxStatusButton>
-
-                <InboxStatusButton
-                    active={!unreadOnly && status === "closed"}
-                    onClick={() => onStatusChange("closed")}
-                >
-                    Fechadas
-                </InboxStatusButton>
-            </div>
-
             <div className="mb-4 flex shrink-0 gap-3">
                 <div
                     className="flex h-11 min-w-0 flex-1 items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 shadow-sm">
@@ -1358,9 +1539,9 @@ function ConversationListPanel({
             </div>
 
             <div
-                key={`${channel}:${status}:${unreadOnly}:${search}`}
+                key={`${channel}:${status}:${unreadOnly}:${search}:${tagId ?? ""}`}
                 ref={listRef}
-                className={`min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 ${scrollbarClass}`}
+                className={`min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 ${scrollbarClass}`}
             >
                 {isLoading && <ConversationItemsSkeleton />}
 
@@ -1423,7 +1604,7 @@ function ConversationListItem({
             data-manually-unread={conversation.manually_unread ? "true" : undefined}
             type="button"
             onClick={onClick}
-            className={`grid w-full cursor-pointer grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-2 rounded-2xl border px-3 py-3.5 text-left transition-colors ${
+            className={`grid w-full cursor-pointer grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-0 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
                 active
                     ? "border-brand bg-brand-soft/50 shadow-sm"
                     : "border-slate-200 bg-white hover:bg-slate-50"
@@ -1434,40 +1615,43 @@ function ConversationListItem({
                 <ChannelBadge channel={conversation.channel} avatarOverlay />
             </span>
 
-            <div className="min-w-0">
-                <div
-                    title={conversation.name}
-                    className="truncate font-bold text-slate-950"
-                >
-                    {conversation.name}
-                </div>
-
-                <div
-                    title={conversation.preview}
-                    className="mt-1 truncate text-sm text-slate-500"
-                >
-                    {conversation.preview}
-                </div>
-            </div>
-
-            <div className="relative flex min-h-12 min-w-20 items-start justify-end self-stretch">
-                <span
-                    className={`whitespace-nowrap text-xs font-medium ${
-                        active ? "text-brand" : "text-slate-500"
-                    }`}
-                >
-                    {conversation.time}
-                </span>
-
-                {conversation.unread ? (
+            <div className="col-span-2 min-w-0">
+                <div className="flex h-5 min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <div title={conversation.name} className="min-w-0 truncate text-sm font-bold text-slate-950">
+                            {conversation.name}
+                        </div>
+                        {!!conversation.tags?.length && (
+                            <span className="flex min-w-0 max-w-[65%] shrink-0 items-center gap-1" title={conversation.tags.map((tag) => tag.name).join(", ")}>
+                                <Badge value="inbox-tag" label={conversation.tags[0].name} style={getInboxTagColor(conversation.tags[0].color).style} className="inline-block! h-4 min-w-0 truncate px-1.5! py-0! text-[10px]! leading-4!" />
+                                {conversation.tags.length > 1 && <Badge value="inbox-tag" label={`+${conversation.tags.length - 1}`} title={conversation.tags.slice(1).map((tag) => tag.name).join(", ")} className="inline-block! h-4 shrink-0 px-1! py-0! text-[10px]! leading-4!" />}
+                            </span>
+                        )}
+                    </div>
                     <span
-                        className="absolute right-0 bottom-0 h-5 min-w-5 whitespace-nowrap rounded-full bg-brand px-1 text-center text-xs/5 font-bold tabular-nums text-white"
+                        title={conversation.time}
+                        className={`shrink-0 whitespace-nowrap text-xs font-medium ${
+                            active ? "text-brand" : "text-slate-500"
+                        }`}
                     >
-                        {conversation.unread}
+                        {compactConversationTime(conversation.time)}
                     </span>
-                ) : conversation.manually_unread ? (
-                    <div className="absolute right-0 bottom-0 size-5 rounded-full bg-brand" aria-label="Não lida" />
-                ) : null}
+                </div>
+
+                <div className="mt-0.5 flex min-h-5 min-w-0 items-center gap-2">
+                    <div title={conversation.preview} className="min-w-0 flex-1 truncate text-xs text-slate-500">
+                        {conversation.preview}
+                    </div>
+                    {conversation.unread ? (
+                        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-brand px-1 text-[10px] font-bold leading-none tabular-nums text-white">
+                            {conversation.unread}
+                        </span>
+                    ) : conversation.manually_unread ? (
+                        <div className="size-5 shrink-0 rounded-full bg-brand" aria-label="Não lida" />
+                    ) : conversation.can_mark_unread ? (
+                        <span className="size-5 shrink-0" aria-hidden="true" />
+                    ) : null}
+                </div>
             </div>
         </button>
         {!conversation.unread && !conversation.manually_unread && conversation.can_mark_unread && (
@@ -1476,16 +1660,27 @@ function ConversationListItem({
                 aria-label="Marcar como não lida"
                 title="Marcar como não lida"
                 onClick={onMarkUnread}
-                className="absolute right-[13px] bottom-[15px] size-5 cursor-pointer rounded-full border border-slate-400 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-slate-100"
-            />
+                className="absolute right-[13px] bottom-[11px] flex size-5 cursor-pointer appearance-none items-center justify-center rounded-full border-0 p-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-slate-600"
+                style={{background: "transparent", boxShadow: "none"}}
+            >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <circle cx="10" cy="10" r="9.5" fill="none" stroke="currentColor" />
+                </svg>
+            </button>
         )}
         </div>
     );
 }
 
+function compactConversationTime(time: string) {
+    if (time === "há menos de 1 min" || time === "agora") return "Agora";
+    return time.replace(/^(\d+)\s+min$/, "$1m").replace(/^(\d+)\s+([hd])$/, "$1$2");
+}
+
 function ChatPanel({
                        conversation,
                        headerConversation,
+                       headerTags,
                        clientId,
                        itemId,
                        itemType,
@@ -1496,16 +1691,29 @@ function ChatPanel({
                        onConfirmSend,
                        onFinalizeConversation,
                        onTransferConversation,
+                       tagContactId,
+                       tagCatalog,
+                       tagCatalogLoaded,
+                       tagCatalogError,
+                       pendingTagIds,
+                       tagAssignmentError,
+                       onOpenTags,
+                       onToggleTag,
+                       onSchedule,
+                       customerPanelOpen,
+                       onToggleCustomerPanel,
                        canFinalize,
                        isFinalizingConversation,
                        onLoadPreviousConversation,
                        hasOlderConversations,
                        isLoadingHistory,
                        isLoading,
+                       canOpenClientProfile,
                        onOpenClientProfile,
                    }: {
     conversation: Conversation | null;
-    headerConversation: Pick<Conversation, "name" | "channel"> | Pick<InboxThreadListItem, "name" | "channel"> | null;
+    headerConversation: InboxThreadListItem | null;
+    headerTags: InboxTag[];
     clientId: string | null;
     itemId: string | null;
     itemType: InboxItemType;
@@ -1516,12 +1724,24 @@ function ChatPanel({
     onConfirmSend: (result: InboxSendResult) => Promise<void>;
     onFinalizeConversation: () => Promise<void>;
     onTransferConversation: () => void;
+    tagContactId: string | null;
+    tagCatalog: InboxTag[];
+    tagCatalogLoaded: boolean;
+    tagCatalogError: string | null;
+    pendingTagIds: string[];
+    tagAssignmentError: string | null;
+    onOpenTags: () => void;
+    onToggleTag: (tag: InboxTag, assigned: boolean) => Promise<void>;
+    onSchedule: () => void;
+    customerPanelOpen: boolean;
+    onToggleCustomerPanel: () => void;
     canFinalize: boolean;
     isFinalizingConversation: boolean;
     onLoadPreviousConversation: () => Promise<void>;
     hasOlderConversations: boolean;
     isLoadingHistory: boolean;
     isLoading: boolean;
+    canOpenClientProfile: boolean;
     onOpenClientProfile: () => void;
 }) {
     const [messageText, setMessageText] = useState("");
@@ -1548,7 +1768,9 @@ function ChatPanel({
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const headerName = headerConversation?.name ?? "Carregando conversa";
-    const headerChannel = headerConversation?.channel ?? "WhatsApp";
+    const headerChannel = headerConversation?.channel;
+    const headerStatus = headerConversation?.status ?? (itemType === "conversation" ? "closed" : "open");
+    const canSchedule = Boolean(headerConversation && (clientId || headerChannel === "Instagram" || headerChannel === "Facebook"));
     const isSending = pendingConversations.has(composerId);
     // A closed item can temporarily report can_reply=false while its thread reopens.
     const canReply = conversation?.can_reply || (
@@ -1707,53 +1929,75 @@ function ChatPanel({
     }
 
     return (
-        <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-0">
+        <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
             <div
-                className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-5 pb-3">
+                className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-4 py-2.5">
                 <button
                     type="button"
-                    disabled={!clientId}
+                    disabled={!canOpenClientProfile}
                     onClick={onOpenClientProfile}
-                    title={clientId ? `Abrir perfil de ${headerName}` : undefined}
-                    className={`flex min-w-0 items-center gap-4 text-left ${
-                        clientId
+                    title={canOpenClientProfile ? `Abrir perfil de ${headerName}` : undefined}
+                    className={`flex min-w-[110px] flex-1 items-center gap-2 text-left ${
+                        canOpenClientProfile
                             ? "cursor-pointer transition-opacity hover:opacity-80"
                             : "cursor-default"
                     }`}
                 >
-                    <div className="shrink-0">
+                    <span className="relative inline-flex w-9 shrink-0">
                         <InitialsAvatar name={headerName}/>
-                    </div>
+                        {headerChannel && <ChannelBadge channel={headerChannel} avatarOverlay />}
+                    </span>
 
-                    <div className="min-w-0">
-                        <div className="flex min-w-0 items-center gap-2">
-                            <div
-                                title={headerName}
-                                className="truncate whitespace-nowrap text-xl font-bold text-slate-950"
-                            >
-                                {headerName}
-                            </div>
-                            <ChannelBadge channel={headerChannel} />
-                        </div>
+                    <div title={headerName} className="min-w-0 truncate text-base font-bold text-slate-950">
+                        {headerName}
                     </div>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-3">
+                <div className="flex min-w-0 shrink-0 items-center gap-1.5">
                     <span
-                        className={`whitespace-nowrap rounded-xl px-3 py-2 text-xs font-bold ${
-                            conversation?.status === "closed"
+                        className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-bold ${
+                            headerStatus === "closed"
                                 ? "bg-slate-100 text-slate-600"
                                 : "bg-green-soft text-green"
                         }`}
                     >
-                        {conversation?.status === "closed"
-                            ? "Fechada"
-                            : "Em atendimento"}
+                        {headerStatus === "closed" ? "Fechada" : "Aberto"}
                     </span>
 
-                    <span className="whitespace-nowrap rounded-xl bg-brand-soft px-3 py-2 text-xs font-bold text-brand">
-                        FIV
-                    </span>
+                    {headerTags.length > 0 && (
+                        <span className="flex min-w-0 max-w-[120px] items-center gap-1" title={headerTags.map((tag) => tag.name).join(", ")}>
+                            <Badge value="inbox-tag" label={headerTags[0].name} style={getInboxTagColor(headerTags[0].color).style} className="inline-block! min-w-0 truncate rounded-full! px-2! py-1! text-xs!" />
+                            {headerTags.length > 1 && <Badge value="inbox-tag" label={`+${headerTags.length - 1}`} className="shrink-0 rounded-full! px-1.5! py-1! text-xs!" />}
+                        </span>
+                    )}
+                </div>
+
+                <div className="ml-auto flex shrink-0 items-center gap-2">
+                    {(canSchedule || !headerConversation) && (
+                        <button
+                            type="button"
+                            disabled={!canSchedule}
+                            onClick={onSchedule}
+                            title="Agendar"
+                            aria-label="Agendar"
+                            className="flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-9 max-sm:px-0"
+                        >
+                            <CalendarCheck size={15}/>
+                            <span className="hidden sm:inline">Agendar</span>
+                        </button>
+                    )}
+                    <div role="group" aria-label="Ações da conversa" className="flex shrink-0 items-center">
+                    <InboxContactTagsDropdown
+                        key={tagContactId ?? "no-contact"}
+                        disabled={!tagContactId}
+                        tags={tagCatalog}
+                        assigned={headerTags}
+                        loaded={tagCatalogLoaded}
+                        error={tagCatalogError}
+                        pendingIds={pendingTagIds}
+                        onOpen={onOpenTags}
+                        onToggle={onToggleTag}
+                    />
 
                     <button
                         type="button"
@@ -1763,9 +2007,9 @@ function ChatPanel({
                             if (!itemId) return;
                             openFloatingConversation({type: itemType, id: itemId});
                         }}
-                        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        <Pin size={18} className={"rotate-45 "}/>
+                        <Pin size={16} className={"rotate-45 "}/>
                     </button>
 
                     {itemType === "thread" && (
@@ -1775,9 +2019,9 @@ function ChatPanel({
                             title="Transferir atendimento"
                             aria-label="Transferir atendimento"
                             onClick={onTransferConversation}
-                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            <ArrowLeftRight size={18}/>
+                            <ArrowLeftRight size={16}/>
                         </button>
                     )}
 
@@ -1787,19 +2031,35 @@ function ChatPanel({
                             disabled={!canFinalize || !itemId || isFinalizingConversation || isSending}
                             title="Finalizar conversa"
                             onClick={() => void onFinalizeConversation()}
-                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-red/30 hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {isFinalizingConversation ? (
-                                <LoaderCircle size={18} className="animate-spin"/>
+                                <LoaderCircle size={16} className="animate-spin"/>
                             ) : (
-                                <Archive size={18}/>
+                                <Archive size={16}/>
                             )}
                         </button>
                     )}
+                    </div>
+                    <div className="ml-0.5 flex shrink-0 items-center border-l border-slate-200 pl-1">
+                        <button
+                            type="button"
+                            title={customerPanelOpen ? "Ocultar painel do cliente" : "Mostrar painel do cliente"}
+                            aria-label={customerPanelOpen ? "Ocultar painel do cliente" : "Mostrar painel do cliente"}
+                            aria-expanded={customerPanelOpen}
+                            aria-controls="inbox-customer-panel"
+                            onClick={onToggleCustomerPanel}
+                            className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                        >
+                            {customerPanelOpen ? <PanelRightClose size={16}/> : <PanelRightOpen size={16}/>}
+                        </button>
+                    </div>
                 </div>
             </div>
 
+            {tagAssignmentError && <p role="alert" className="shrink-0 bg-red-soft px-4 py-2 text-xs text-red">{tagAssignmentError}</p>}
             <ChatMessageList
+                className="min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-3 py-4"
                 transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}
                 messages={displayMessages}
                 isLoading={isLoading && !conversation}
@@ -1825,7 +2085,7 @@ function ChatPanel({
                 }
             />
 
-            <div className="shrink-0 border-t border-slate-100 p-1 px-2 pb-0">
+            <div className="shrink-0 border-t border-slate-100 p-2">
                 {sendError ? (
                     <div className="mb-2 rounded-xl bg-red-soft px-3 py-2 text-xs font-semibold text-red">
                         {sendError}
@@ -2050,26 +2310,24 @@ function CustomerPanel({
                            clientId,
                            onMoveStage,
                            onAddNote,
-                           onSchedule,
-                           onOpenClientProfile,
+                           onClose,
+                           canOpenClientProfile,
+                       onOpenClientProfile,
                        }: {
     conversation: Conversation | null;
-    headerConversation: Pick<Conversation, "name" | "channel"> | Pick<InboxThreadListItem, "name" | "channel"> | null;
+    headerConversation: InboxThreadListItem | null;
     clientId: string | null;
     onMoveStage: (direction: "previous" | "next") => Promise<void>;
     onAddNote: (text: string) => Promise<void>;
-    onSchedule: () => void;
+    onClose: () => void;
+    canOpenClientProfile: boolean;
     onOpenClientProfile: () => void;
 }) {
     const [noteText, setNoteText] = useState("");
     const [isSavingNote, setIsSavingNote] = useState(false);
 
     const headerName = headerConversation?.name ?? "Carregando cliente";
-    const headerChannel = headerConversation?.channel ?? "WhatsApp";
-    const canSchedule =
-        !!clientId ||
-        headerChannel === "Instagram" ||
-        headerChannel === "Facebook";
+    const headerChannel = headerConversation?.channel;
 
     async function handleAddNote() {
         const text = noteText.trim();
@@ -2090,50 +2348,54 @@ function CustomerPanel({
         <aside
             className={`h-full min-h-0 min-w-0 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${scrollbarClass}`}
         >
-            <h2 className="mb-4 text-lg font-bold text-slate-950">
-                {headerChannel === "Instagram"
-                    ? "Usuário do Instagram"
-                    : "Cliente"}
-            </h2>
+            <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-950">
+                    {headerChannel === "Instagram"
+                        ? "Usuário do Instagram"
+                        : "Cliente"}
+                </h2>
+                <button type="button" onClick={onClose} title="Ocultar painel do cliente" aria-label="Ocultar painel do cliente" className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 lg:hidden">
+                    <X size={18}/>
+                </button>
+            </div>
 
             <button
                 type="button"
                 onClick={onOpenClientProfile}
-                disabled={!clientId}
+                disabled={!canOpenClientProfile}
+                title={canOpenClientProfile ? `Abrir perfil de ${headerName}` : undefined}
                 className={`mb-5 flex w-full items-center justify-between px-1 py-2 text-left ${
-                    clientId
+                    canOpenClientProfile
                         ? "cursor-pointer transition-opacity hover:opacity-80"
                         : "cursor-default"
                 }`}>
-                <div className="flex min-w-0 items-center gap-4">
-                    <InitialsAvatar name={headerName}/>
+                <div className="flex min-w-0 items-center gap-2">
+                    <span className="relative inline-flex w-9 shrink-0">
+                        <InitialsAvatar name={headerName}/>
+                        {headerChannel && <ChannelBadge channel={headerChannel} avatarOverlay />}
+                    </span>
 
                     <div className="min-w-0">
                         <div
                             title={headerName}
-                            className="truncate font-bold text-slate-950"
+                            className="truncate text-sm font-bold text-slate-950"
                         >
                             {headerName}
                         </div>
 
-                        {conversation ? (
+                        {headerConversation ? (
                             <>
                                 <div className="mt-1 text-sm text-slate-500">
                                     {headerChannel === "Instagram"
-                                        ? conversation.instagram_username
-                                            ? `@${conversation.instagram_username.replace(/^@+/, "")}`
+                                        ? headerConversation.instagram_username
+                                            ? `@${headerConversation.instagram_username.replace(/^@+/, "")}`
                                             : "Instagram"
-                                        : conversation.phone ?? "Sem telefone"}
+                                        : headerConversation.phone ?? "Sem telefone"}
                                 </div>
 
-                                <div className="flex gap-3">
-                                    <div className="mt-1 flex items-center gap-1.5 text-sm text-slate-500">
-                                        <MapPin size={13}/>
-                                        <span className="truncate">{conversation.unit_name ?? "Sem unidade"}</span>
-                                    </div>
-                                    <div className="mt-2">
-                                        <ChannelBadge channel={headerChannel}/>
-                                    </div>
+                                <div className="mt-1 flex min-w-0 items-center gap-1.5 text-sm text-slate-500">
+                                    <MapPin size={13} className="shrink-0"/>
+                                    <span className="truncate">{headerConversation.unit_name ?? "Sem unidade"}</span>
                                 </div>
                             </>
                         ) : (
@@ -2146,7 +2408,7 @@ function CustomerPanel({
                     </div>
                 </div>
 
-                {clientId ? (
+                {canOpenClientProfile ? (
                     <ChevronRight
                         size={18}
                         className="shrink-0 text-slate-400"
@@ -2156,17 +2418,6 @@ function CustomerPanel({
 
             {conversation ? (
                 <>
-                    {canSchedule ? (
-                        <button
-                            type="button"
-                            onClick={onSchedule}
-                            className="mb-5 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand/90"
-                        >
-                            <CalendarCheck size={17}/>
-                            Agendar
-                        </button>
-                    ) : null}
-
                     {clientId ? (
                         <>
                     <PanelBlock>
@@ -2317,7 +2568,7 @@ function InboxAccessState({
     disabled?: boolean;
 }) {
     return (
-        <div className="col-span-3 flex h-full items-center justify-center">
+        <div className="col-span-full flex h-full items-center justify-center">
             <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
                 <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
                     <MessagesSquare size={24}/>
@@ -2348,18 +2599,11 @@ function InboxAccessState({
 
 function ConversationListSkeleton() {
     return (
-        <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-            <div className="mb-4 shrink-0">
+        <section data-inbox-list-column className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+            <div className="mb-4 flex shrink-0 items-center justify-between gap-2">
                 <Skeleton className="h-9 w-28 rounded-lg" />
-                <Skeleton className="mt-3 h-4 w-56 rounded-lg" />
+                <Skeleton className="h-11 w-[126px] rounded-xl" />
             </div>
-
-            <div className="mb-4 flex h-10 shrink-0 items-center gap-3 px-1">
-                <Skeleton className="h-10 w-[140px] rounded-xl" />
-                <Skeleton className="h-4 w-16 rounded-lg" />
-            </div>
-
-            <Skeleton className="mb-4 h-10 w-full shrink-0 rounded-xl" />
 
             <div className="mb-4 flex shrink-0 gap-3">
                 <Skeleton className="h-11 min-w-0 flex-1 rounded-xl" />
@@ -2373,22 +2617,23 @@ function ConversationListSkeleton() {
 
 function ConversationItemsSkeleton() {
     return (
-        <div className={`min-h-0 flex-1 space-y-3 overflow-hidden pr-1 ${scrollbarClass}`}>
+        <div className={`min-h-0 flex-1 space-y-2 overflow-hidden pr-1 ${scrollbarClass}`}>
             {Array.from({length: 8}).map((_, index) => (
                 <div
                     key={index}
-                    className="grid w-full grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-3.5"
+                    className="grid w-full grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-0 rounded-2xl border border-slate-200 bg-white px-3 py-2.5"
                 >
                     <Skeleton className="h-9 w-9 rounded-full" />
 
-                    <div className="flex min-w-0 flex-col gap-2">
-                        <Skeleton className="h-4 w-32 max-w-full rounded-lg" />
-                        <Skeleton className="h-3.5 w-full rounded-lg" />
-                    </div>
-
-                    <div className="flex min-h-12 min-w-20 flex-col items-end justify-between self-stretch">
-                        <Skeleton className="h-3 w-10 rounded-lg" />
-                        <Skeleton className="h-5 w-5 rounded-full" />
+                    <div className="col-span-2 min-w-0">
+                        <div className="flex h-5 items-center justify-between gap-2">
+                            <Skeleton className="h-4 w-32 max-w-full rounded-lg" />
+                            <Skeleton className="h-3 w-8 shrink-0 rounded-lg" />
+                        </div>
+                        <div className="mt-0.5 flex h-5 items-center gap-2">
+                            <Skeleton className="h-3.5 min-w-0 flex-1 rounded-lg" />
+                            <Skeleton className="h-5 w-5 shrink-0 rounded-full" />
+                        </div>
                     </div>
                 </div>
             ))}
@@ -2448,25 +2693,29 @@ function formatAttachmentSize(bytes: number) {
 
 function ChatPanelSkeleton() {
     return (
-        <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-0">
-            <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-slate-100 px-5 pb-3">
-                <div className="flex min-w-0 items-center gap-4">
-                    <Skeleton className="h-11 w-11 rounded-full" />
+        <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-4 py-2.5">
+                <div className="flex min-w-[110px] flex-1 items-center gap-2">
+                    <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
 
                     <div className="min-w-0">
-                        <Skeleton className="h-6 w-40 rounded-lg" />
+                        <Skeleton className="h-5 w-40 max-w-full rounded-lg" />
                     </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-3">
-                    <Skeleton className="h-9 w-28 rounded-xl" />
-                    <Skeleton className="h-9 w-16 rounded-xl" />
-                    <Skeleton className="h-11 w-11 rounded-xl" />
-                    <Skeleton className="h-11 w-11 rounded-xl" />
+                <div className="flex shrink-0 items-center gap-2">
+                    <Skeleton className="h-6 w-14 rounded-full" />
+                    <Skeleton className="h-6 w-10 rounded-full" />
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <Skeleton className="h-8 w-20 rounded-lg max-sm:w-9" />
+                    {Array.from({length: 5}, (_, index) => (
+                        <Skeleton key={index} className="h-8 w-9 rounded-lg" />
+                    ))}
                 </div>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-6 overflow-hidden bg-slate-50/40 px-5 py-5">
+            <div className="min-h-0 flex-1 space-y-6 overflow-hidden bg-slate-50/40 px-3 py-4">
                 <div className="flex items-center justify-center gap-4">
                     <Skeleton className="h-px w-44 rounded-lg" />
                     <Skeleton className="h-6 w-16 rounded-lg" />
@@ -2481,7 +2730,7 @@ function ChatPanelSkeleton() {
                 </div>
             </div>
 
-            <div className="shrink-0 border-t border-slate-100 p-1 px-2 pb-0">
+            <div className="shrink-0 border-t border-slate-100 p-2">
                 <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
                     <Skeleton className="h-10 min-w-0 flex-1 rounded-lg" />
 
@@ -2585,31 +2834,6 @@ function CustomerPanelBodySkeleton() {
     );
 }
 
-function InboxStatusButton({
-                               active,
-                               onClick,
-                               children,
-                           }: {
-    active: boolean;
-    onClick: () => void;
-    children: React.ReactNode;
-}) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            aria-pressed={active}
-            className={`flex cursor-pointer items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors ${
-                active
-                    ? "bg-brand text-white shadow-sm"
-                    : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
-            }`}
-        >
-            {children}
-        </button>
-    );
-}
-
 function ChannelBadge({
                           channel,
                           avatarOverlay = false,
@@ -2632,7 +2856,7 @@ function ChannelBadge({
                     : "gap-1.5 rounded-lg px-2 py-1 text-xs font-bold"
             }`}
         >
-            <ChannelIcon channel={channel}/>
+            <ChannelIcon channel={channel} avatarOverlay={avatarOverlay}/>
             {avatarOverlay && (
                 <span className="sr-only">{channel === "Facebook" ? "Messenger" : channel}</span>
             )}
@@ -2640,7 +2864,7 @@ function ChannelBadge({
     );
 }
 
-function ChannelIcon({channel}: { channel: InboxChannel }) {
+function ChannelIcon({channel, avatarOverlay}: { channel: InboxChannel; avatarOverlay: boolean }) {
     if (channel === "WhatsApp") {
         return <FaWhatsapp size={14}/>;
     }
@@ -2649,7 +2873,7 @@ function ChannelIcon({channel}: { channel: InboxChannel }) {
         return <FaInstagram size={14}/>;
     }
 
-    return <FaFacebookF size={13}/>;
+    return <FaFacebookF size={avatarOverlay ? 10 : 13}/>;
 }
 
 function PanelBlock({

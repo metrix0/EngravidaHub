@@ -26,12 +26,14 @@ vm.runInNewContext(compiled + '\nexports.sendAttendanceConversion = sendAttendan
         throw new Error(`Unexpected dependency: ${name}`);
     },
 });
-for (const procedure of [
-    '1ª Avaliação de Reprodução Humana - presencial',
-    '1ª Avaliação de Reprodução Humana - online',
-    '1° avaliação de reprodução humana - online',
-    'Primeira avaliação de reprodução humana',
-    '1a Avaliacao de Reproducao Humana',
+for (const [procedure, expectedSource] of [
+    ['1ª Avaliação de Reprodução Humana - presencial', 'physical_store'],
+    ['1ª Avaliação de Reprodução Humana - online', 'other'],
+    ['1° avaliação de reprodução humana - online', 'other'],
+    ['1ª Avaliação de Reprodução Humana - ON-LINE', 'other'],
+    ['1ª Avaliação de Reprodução Humana - presencial / online', 'other'],
+    ['Primeira avaliação de reprodução humana', 'other'],
+    ['1a Avaliacao de Reproducao Humana', 'other'],
 ]) {
     calls.length = 0; claims.length = 0;
     await exports.sendAttendanceConversion({ schedule: { procedure_name: procedure }, client: { id: 'qa' }, scheduleId: 'qa-schedule' });
@@ -39,6 +41,8 @@ for (const procedure of [
     assert.equal(claims.length, 2);
     assert.ok(claims.every(([, type, id]) => type === 'attendance' && id === 'qa-schedule'));
     assert.equal(calls[0][1].events[0].meta_event_name, 'FindLocation');
+    assert.equal(calls[0][1].attendance_action_source, expectedSource);
+    assert.equal(calls[1][1].attendance_action_source, undefined);
 }
 for (const procedure of [null, '', 'Reavaliação de Reprodução Humana - presencial',
     'Avaliação de Reprodução Humana - online', 'Avaliação de Ciclo - Online',
@@ -52,3 +56,50 @@ for (const procedure of [null, '', 'Reavaliação de Reprodução Humana - prese
     assert.equal(result.google.skipped, true);
 }
 console.log('PASS: first evaluations sent to Meta/Google; returns, procedures and unknown types skipped before delivery claims.');
+
+const senderSource = readFileSync(new URL('../lib/ads/meta/sendMetaEvents.ts', import.meta.url), 'utf8');
+const senderCompiled = ts.transpileModule(senderSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+}).outputText;
+const senderExports = {};
+const payloads = [];
+const db = {
+    from: () => ({
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }),
+        insert: () => ({ select: async () => ({ data: [{ id: 'qa-event' }] }) }),
+        update: () => ({ in: async () => ({ error: null }) }),
+    }),
+};
+vm.runInNewContext(senderCompiled, {
+    exports: senderExports, console: { log() {}, error() {} }, Date,
+    process: { env: { META_PIXEL_ID: 'test-pixel', META_ACCESS_TOKEN: 'test-token' } },
+    fetch: async (_url, options) => {
+        payloads.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ events_received: 1 }) };
+    },
+    require: name => {
+        if (name === 'crypto') return require(name);
+        if (name === '@/lib') return { supabase: db };
+        if (name.endsWith('/hasSentMonthlyScheduleConversion')) return { hasSentMonthlyScheduleConversion: async () => false };
+        throw new Error(`Unexpected dependency: ${name}`);
+    },
+});
+for (const [type, eventName, source, expectedSource] of [
+    ['attendance', 'FindLocation', 'physical_store', 'physical_store'],
+    ['attendance', 'FindLocation', 'other', 'other'],
+    ['attendance', 'FindLocation', undefined, 'other'],
+    ['lead', 'CompleteRegistration', 'physical_store', 'chat'],
+    ['schedule', 'Schedule', undefined, 'chat'],
+]) {
+    const result = await senderExports.sendMetaEvents({
+        events: [{ type, meta_event_name: eventName, occurred_at: '2026-12-17T12:00:00Z', confidence: 1 }],
+        phone: '5511999990000', client_id: 'qa', schedule_id: 'qa-schedule',
+        attendance_action_source: source,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const payload = payloads.at(-1).data[0];
+    assert.equal(payload.action_source, expectedSource);
+    assert.equal(payload.event_name, eventName);
+    assert.equal(payload.event_id, `qa-schedule:${type}`);
+}
+console.log('PASS: Meta attendance source mapping and unchanged lead/schedule payloads.');

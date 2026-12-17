@@ -2,7 +2,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { supabase } from "@/lib/supabase/client";
+import { isChatbotEnabled, recordChatbotAttendance } from "@/lib/chatbot/runtime";
 
 import {
     buildChatbotSessionKey,
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
     }
 
     // Preserve Blip's original flow when the chatbot is disabled.
-    if ((process.env.CHATBOT_ENABLED ?? "false").trim().toLowerCase() === "false") {
+    if (!isChatbotEnabled()) {
         return NextResponse.json(
             { ok: true, action: "continue_flow" },
             { headers: { "Cache-Control": "no-store" } },
@@ -82,21 +82,7 @@ export async function POST(request: Request) {
             ]),
         });
 
-        // Keep tracking failures separate from the live bot response.
-        try {
-            const { error } = await supabase.rpc("record_chatbot_attendance", {
-                p_session_key: sessionKey,
-                p_message: parsed.data.message,
-                p_reply: response.reply,
-                p_action: response.action,
-                p_stage: response.stage,
-                p_options: response.options,
-                p_subject: response.subject ?? (response.scheduling && response.stage === "menu" ? "Agendamento" : null),
-            }).abortSignal(AbortSignal.timeout(1500));
-            if (error) console.error("[blip-chatbot] attendance tracking failed", error.code);
-        } catch {
-            console.error("[blip-chatbot] attendance tracking failed");
-        }
+        await recordChatbotAttendance(sessionKey, parsed.data.message, response);
 
         return NextResponse.json(response, {
             headers: { "Cache-Control": "no-store" },

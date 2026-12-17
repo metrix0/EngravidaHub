@@ -1,5 +1,6 @@
 // lib/importers/zernio/parseZernioWebhook.ts
 import type { SenderType } from "@/types/message";
+import { getInstagramReelUrl, instagramReelMessage } from "@/lib/messages/instagramReel";
 
 import {
     zernioExternalMessageId,
@@ -123,7 +124,9 @@ export function parseZernioMessageWebhook(
         stringValue(account?.displayName) ??
         stringValue(account?.username) ??
         channel;
-    const attachment = firstAttachment(message?.attachments);
+    const candidateAttachment = firstAttachment(message?.attachments);
+    const reelUrl = candidateAttachment?.reelUrl;
+    const attachment = reelUrl ? null : candidateAttachment;
     const rawText =
         stringValue(message?.text) ?? stringValue(message?.message) ?? "";
     let edit: ParsedZernioMessage["edit"];
@@ -159,7 +162,7 @@ export function parseZernioMessageWebhook(
         sender_name:
             direction === "incoming" ? participantName : stripAt(accountName),
         sender_id: stringValue(sender?.id),
-        text: rawText || attachmentLabel(attachment, channel),
+        text: reelUrl ? instagramReelMessage(reelUrl, rawText) : rawText || attachmentLabel(attachment, channel),
         attachment,
         referral,
         social_metadata: event === "message.received" && direction === "incoming"
@@ -295,7 +298,7 @@ export function parseZernioReferralWebhook(payload: unknown, headerEventId?: str
     };
 }
 
-function firstAttachment(value: unknown): ParsedZernioAttachment | null {
+function firstAttachment(value: unknown): (ParsedZernioAttachment & { reelUrl?: string }) | null {
     if (!Array.isArray(value)) return null;
 
     for (const candidate of value) {
@@ -306,13 +309,17 @@ function firstAttachment(value: unknown): ParsedZernioAttachment | null {
             stringValue(attachment?.mediaUrl) ??
             stringValue(attachment?.previewUrl);
 
-        if (!url) continue;
+        const reelUrl = getInstagramReelUrl(url) ??
+            (attachment?.originalType === "ig_reel" ? getInstagramReelUrl(stringValue(asRecord(attachment.payload)?.url)) : null);
+        const attachmentUrl = url ?? reelUrl;
+        if (!attachmentUrl) continue;
 
         return {
+            ...(reelUrl ? { reelUrl } : {}),
             type: normalizeAttachmentType(
                 attachment?.type ?? attachment?.mimeType,
             ),
-            url,
+            url: attachmentUrl,
             name:
                 stringValue(attachment?.filename) ??
                 stringValue(attachment?.name),
