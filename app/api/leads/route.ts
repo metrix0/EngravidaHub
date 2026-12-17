@@ -19,6 +19,28 @@ export async function GET(request: Request) {
     }
 
     const params = new URL(request.url).searchParams;
+    const leadId = params.get("leadId");
+    if (leadId !== null) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(leadId)) {
+            return NextResponse.json({ error: "Lead inválido." }, { status: 400, headers });
+        }
+
+        const { data, error } = await supabase.from("landing_page_leads")
+            .select("source_domain, utm")
+            .eq("id", leadId)
+            .maybeSingle();
+
+        if (error) {
+            console.error("[leads] failed to load details", error.code);
+            return NextResponse.json({ error: "Não foi possível carregar os dados do lead." }, { status: 500, headers });
+        }
+        if (!data) {
+            return NextResponse.json({ error: "Lead não encontrado." }, { status: 404, headers });
+        }
+
+        return NextResponse.json(data, { headers });
+    }
+
     const period = params.get("period") ?? "30";
     const page = Number(params.get("page") ?? "1");
     if (!LEAD_PERIODS.includes(period as LeadPeriod) || !Number.isSafeInteger(page) || page < 1 || page > 100000) {

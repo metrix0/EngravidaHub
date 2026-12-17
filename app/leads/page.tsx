@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { UserPlus, MessageCircle, CalendarDays, HeartPulse, RefreshCw, Layers3, Eye } from "lucide-react";
 
 import Card from "@/components/ui/Card";
+import { DetailsSidePanel } from "@/components/ui/DetailsSidePanel";
 import Skeleton from "@/components/ui/Skeleton";
 import { DashboardFilterBar, DashboardFilterBarSkeleton } from "@/components/dashboard/DashboardFilterBar";
 import KpiCard from "@/components/ui/KpiCard";
@@ -88,6 +89,70 @@ function LeadsTableSkeleton<T>({ columns, count, minWidth }: { columns: DataTabl
     );
 }
 
+const trackingKeys = ["utm_source", "utm_medium", "utm_campaign", "utm_id", "utm_content", "utm_term", "fbclid", "referrer"];
+
+type LeadTrackingDetails = {
+    source_domain: string | null;
+    utm: Record<string, unknown> | null;
+};
+
+function LeadDetailField({ label, value }: { label: string; value: unknown }) {
+    const displayed = typeof value === "string" ? value.trim() ? value : null
+        : value == null ? null : JSON.stringify(value);
+    return <div className="min-w-0">
+        <dt className="text-xs font-semibold text-slate-500">{label}</dt>
+        <dd className="mt-1 whitespace-pre-wrap break-all text-sm text-slate-700">{displayed ?? "Não registrado"}</dd>
+    </div>;
+}
+
+function LeadDetails({ lead }: { lead: LeadRow }) {
+    const [details, setDetails] = useState<LeadTrackingDetails | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [revision, setRevision] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        fetch("/api/leads?" + new URLSearchParams({ leadId: lead.id }), { signal: controller.signal, cache: "no-store" })
+            .then(async (response) => {
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || "Erro ao carregar dados do lead.");
+                if (!controller.signal.aborted) setDetails(result);
+            })
+            .catch((reason) => {
+                if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Erro ao carregar dados do lead.");
+            });
+        return () => controller.abort();
+    }, [lead.id, revision]);
+
+    const tracking = details?.utm ?? {};
+    const keys = Array.from(new Set([...trackingKeys, ...Object.keys(tracking)]));
+
+    return <div className="space-y-4">
+        <section className="rounded-2xl border border-border bg-white p-5 shadow-sm">
+            <h3 className="text-lg font-bold text-text">Informações do lead</h3>
+            <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <LeadDetailField label="Nome" value={lead.name} />
+                <LeadDetailField label="Telefone" value={lead.phone ? "+" + lead.phone : null} />
+                <LeadDetailField label="Cadastro" value={formatDateTime(lead.created_at)} />
+                <LeadDetailField label="Fonte" value={leadSourceLabel(lead.source)} />
+                <LeadDetailField label="Origem" value={lead.origin} />
+                {details && <LeadDetailField label="Domínio de origem" value={details.source_domain} />}
+            </dl>
+        </section>
+        <section className="rounded-2xl border border-border bg-white p-5 shadow-sm">
+            <h3 className="text-lg font-bold text-text">Origem e rastreamento</h3>
+            <p className="mt-1 text-xs text-muted">Dados registrados no formulário de captação.</p>
+            {error ? <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                {error} <button type="button" className="font-semibold underline" onClick={() => { setError(null); setRevision(value => value + 1); }}>Tentar novamente</button>
+            </div> : details ? <dl className="mt-4 space-y-4">
+                {keys.map(key => <LeadDetailField key={key} label={key} value={Object.prototype.hasOwnProperty.call(tracking, key) ? tracking[key] : null} />)}
+            </dl> : <div className="mt-4 space-y-4" role="status" aria-label="Carregando dados de rastreamento">
+                {trackingKeys.map(key => <div key={key} className="space-y-2"><Skeleton className="h-3 w-24" /><Skeleton className="h-4 w-3/4" /></div>)}
+            </div>}
+        </section>
+    </div>;
+}
+
 export default function LeadsPage() {
     const [period, setPeriod] = useState<LeadPeriod>("30");
     const [source, setSource] = useState("");
@@ -98,6 +163,7 @@ export default function LeadsPage() {
     const [data, setData] = useState<LeadsDashboard | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [selectedLead, setSelectedLead] = useState<LeadRow | null>(null);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -165,10 +231,13 @@ export default function LeadsPage() {
                         <div><h2 className="text-lg font-bold">Leads captados</h2><p className="mt-1 text-sm text-slate-500">{loading ? "Contatos e primeira conversão" : data ? formatCount(data.total_rows) + " contatos" : "Contatos e primeira conversão"}</p></div>
                         <SearchFilter value={search} onChange={(value) => { setSearch(value); setPage(1); }} placeholder="Buscar por nome ou telefone..." />
                     </div>
-                    {loading ? <LeadsTableSkeleton columns={leadColumns} count={7} minWidth={1000} /> : <DataTable columns={leadColumns} rows={data?.rows ?? []} getRowKey={(row) => row.id} emptyMessage={emptyMessage} minWidth={1000} cardPadding={false} />}
+                    {loading ? <LeadsTableSkeleton columns={leadColumns} count={7} minWidth={1000} /> : <DataTable columns={leadColumns} rows={data?.rows ?? []} getRowKey={(row) => row.id} onRowClick={setSelectedLead} emptyMessage={emptyMessage} minWidth={1000} cardPadding={false} />}
                     {!loading && data && data.total_rows > LEADS_PAGE_SIZE && <div className="mt-4 flex justify-end"><Pagination currentPage={page} totalPages={Math.ceil(data.total_rows / LEADS_PAGE_SIZE)} onPageChange={setPage} activeTone="brand" /></div>}
                 </Card>
             </div>
+            <DetailsSidePanel open={selectedLead !== null} title="Detalhes do lead" onClose={() => setSelectedLead(null)}>
+                {selectedLead && <LeadDetails key={selectedLead.id} lead={selectedLead} />}
+            </DetailsSidePanel>
         </main>
     );
 }
