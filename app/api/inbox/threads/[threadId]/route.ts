@@ -10,6 +10,7 @@ import type {
     InboxItemType,
     InboxMessage,
     InboxNote,
+    InboxTag,
     InboxThreadDetail,
     InboxThreadDetailResponse,
 } from "@/types/inbox";
@@ -177,6 +178,7 @@ async function loadThreadDetail({
                 client_id,
                 username,
                 display_name,
+                inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
                     name,
@@ -347,6 +349,7 @@ async function loadConversationDetail({
                 client_id,
                 username,
                 display_name,
+                inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
                     name,
@@ -733,6 +736,7 @@ function mapThreadBase(row: any): Omit<
     return {
         client_id: row.client_id ?? instagramUser?.client_id ?? null,
         instagram_user_id: row.instagram_user_id ?? null,
+        tags: mapTags(instagramUser?.inbox_contact_tags),
         identity_type: isSocial ? "instagram" : "client",
         instagram_username: instagramUser?.username ?? null,
         name,
@@ -803,6 +807,7 @@ function mapConversationBase(
     return {
         client_id: conversation.client_id ?? instagramUser?.client_id ?? null,
         instagram_user_id: conversation.instagram_user_id ?? null,
+        tags: mapTags(instagramUser?.inbox_contact_tags),
         identity_type: isSocial ? "instagram" : "client",
         instagram_username: instagramUser?.username ?? null,
         name,
@@ -852,6 +857,13 @@ function mapMessage(message: any): InboxMessage {
         external_id: message.external_id ?? null,
         external_contact_id: message.external_contact_id ?? null,
     };
+}
+
+function mapTags(value: { tag: InboxTag | InboxTag[] | null }[] | null | undefined): InboxTag[] {
+    return (value ?? []).flatMap((entry) => {
+        const tag = normalizeRelation(entry.tag);
+        return tag ? [tag] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
 
 function normalizeRelation<T>(value: T | T[] | null | undefined) {

@@ -1008,7 +1008,7 @@ export default function InboxPage() {
     );
 
     const selectedListThread =
-        threads.find((thread) => thread.id === selectedId) ?? null;
+        threads.find((thread) => thread.id === selectedId && thread.item_type === selectedItemType) ?? null;
 
     const selectedThreadMatchesSelection =
         !!selectedThread &&
@@ -1172,9 +1172,8 @@ export default function InboxPage() {
                             <>
                                 <ChatPanel
                                     conversation={selectedThreadMatchesSelection ? selectedThread : null}
-                                    headerConversation={
-                                        selectedThreadMatchesSelection ? selectedThread : selectedListThread
-                                    }
+                                    headerConversation={taggableConversation}
+                                    headerTags={selectedListThread?.tags ?? taggableConversation?.tags ?? []}
                                     clientId={selectedClientId}
                                     itemId={selectedId}
                                     itemType={selectedItemType}
@@ -1314,7 +1313,7 @@ export default function InboxPage() {
                     contactId={tagContact.id}
                     contactName={tagContact.name}
                     onClose={() => setTagContact(null)}
-                    onUpdated={() => { void loadThreads(); }}
+                    onUpdated={() => { void loadThreads(); void loadSelectedThread({force: true}); }}
                 />
             )}
         </main>
@@ -1634,6 +1633,7 @@ function compactConversationTime(time: string) {
 function ChatPanel({
                        conversation,
                        headerConversation,
+                       headerTags,
                        clientId,
                        itemId,
                        itemType,
@@ -1659,7 +1659,8 @@ function ChatPanel({
                        onOpenClientProfile,
                    }: {
     conversation: Conversation | null;
-    headerConversation: Pick<Conversation, "name" | "channel"> | Pick<InboxThreadListItem, "name" | "channel"> | null;
+    headerConversation: InboxThreadListItem | null;
+    headerTags: InboxTag[];
     clientId: string | null;
     itemId: string | null;
     itemType: InboxItemType;
@@ -1708,8 +1709,9 @@ function ChatPanel({
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const headerName = headerConversation?.name ?? "Carregando conversa";
-    const headerChannel = headerConversation?.channel ?? "WhatsApp";
-    const canSchedule = !!conversation && (!!clientId || headerChannel === "Instagram" || headerChannel === "Facebook");
+    const headerChannel = headerConversation?.channel;
+    const headerStatus = headerConversation?.status ?? (itemType === "conversation" ? "closed" : "open");
+    const canSchedule = Boolean(headerConversation && (clientId || headerChannel === "Instagram" || headerChannel === "Facebook"));
     const isSending = pendingConversations.has(composerId);
     // A closed item can temporarily report can_reply=false while its thread reopens.
     const canReply = conversation?.can_reply || (
@@ -1870,7 +1872,7 @@ function ChatPanel({
     return (
         <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
             <div
-                className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-slate-100 px-3 py-2">
+                className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-4 py-2.5">
                 <button
                     type="button"
                     disabled={!canOpenClientProfile}
@@ -1884,7 +1886,7 @@ function ChatPanel({
                 >
                     <span className="relative inline-flex w-9 shrink-0">
                         <InitialsAvatar name={headerName}/>
-                        <ChannelBadge channel={headerChannel} avatarOverlay />
+                        {headerChannel && <ChannelBadge channel={headerChannel} avatarOverlay />}
                     </span>
 
                     <div title={headerName} className="min-w-0 truncate text-base font-bold text-slate-950">
@@ -1892,32 +1894,34 @@ function ChatPanel({
                     </div>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex min-w-0 shrink-0 items-center gap-1.5">
                     <span
                         className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-bold ${
-                            conversation?.status === "closed"
+                            headerStatus === "closed"
                                 ? "bg-slate-100 text-slate-600"
                                 : "bg-green-soft text-green"
                         }`}
                     >
-                        {conversation?.status === "closed"
-                            ? "Fechada"
-                            : "Em atendimento"}
+                        {headerStatus === "closed" ? "Fechada" : "Aberto"}
                     </span>
 
-                    <span className="whitespace-nowrap rounded-full bg-brand-soft px-2 py-1 text-xs font-bold text-brand">
-                        FIV
-                    </span>
+                    {headerTags.length > 0 && (
+                        <span className="flex min-w-0 max-w-[120px] items-center gap-1" title={headerTags.map((tag) => tag.name).join(", ")}>
+                            <Badge value="inbox-tag" label={headerTags[0].name} style={getInboxTagColor(headerTags[0].color).style} className="inline-block! min-w-0 truncate rounded-full! px-2! py-1! text-xs!" />
+                            {headerTags.length > 1 && <Badge value="inbox-tag" label={`+${headerTags.length - 1}`} className="shrink-0 rounded-full! px-1.5! py-1! text-xs!" />}
+                        </span>
+                    )}
                 </div>
 
-                <div className="ml-auto flex shrink-0 items-center gap-1">
-                    {canSchedule && (
+                <div className="ml-auto flex shrink-0 items-center gap-2">
+                    {(canSchedule || !headerConversation) && (
                         <button
                             type="button"
+                            disabled={!canSchedule}
                             onClick={onSchedule}
                             title="Agendar"
                             aria-label="Agendar"
-                            className="flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand/90 max-sm:w-9 max-sm:px-0"
+                            className="flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50 max-sm:w-9 max-sm:px-0"
                         >
                             <CalendarCheck size={15}/>
                             <span className="hidden sm:inline">Agendar</span>
@@ -1977,7 +1981,7 @@ function ChatPanel({
                         </button>
                     )}
                     </div>
-                    <div className="ml-0.5 flex shrink-0 items-center border-l border-slate-200 pl-0.5">
+                    <div className="ml-0.5 flex shrink-0 items-center border-l border-slate-200 pl-1">
                         <button
                             type="button"
                             title={customerPanelOpen ? "Ocultar painel do cliente" : "Mostrar painel do cliente"}
@@ -2250,7 +2254,7 @@ function CustomerPanel({
                        onOpenClientProfile,
                        }: {
     conversation: Conversation | null;
-    headerConversation: Pick<Conversation, "name" | "channel"> | Pick<InboxThreadListItem, "name" | "channel"> | null;
+    headerConversation: InboxThreadListItem | null;
     clientId: string | null;
     onMoveStage: (direction: "previous" | "next") => Promise<void>;
     onAddNote: (text: string) => Promise<void>;
@@ -2262,7 +2266,7 @@ function CustomerPanel({
     const [isSavingNote, setIsSavingNote] = useState(false);
 
     const headerName = headerConversation?.name ?? "Carregando cliente";
-    const headerChannel = headerConversation?.channel ?? "WhatsApp";
+    const headerChannel = headerConversation?.channel;
 
     async function handleAddNote() {
         const text = noteText.trim();
@@ -2307,7 +2311,7 @@ function CustomerPanel({
                 <div className="flex min-w-0 items-center gap-2">
                     <span className="relative inline-flex w-9 shrink-0">
                         <InitialsAvatar name={headerName}/>
-                        {headerConversation && <ChannelBadge channel={headerChannel} avatarOverlay />}
+                        {headerChannel && <ChannelBadge channel={headerChannel} avatarOverlay />}
                     </span>
 
                     <div className="min-w-0">
@@ -2318,19 +2322,19 @@ function CustomerPanel({
                             {headerName}
                         </div>
 
-                        {conversation ? (
+                        {headerConversation ? (
                             <>
                                 <div className="mt-1 text-sm text-slate-500">
                                     {headerChannel === "Instagram"
-                                        ? conversation.instagram_username
-                                            ? `@${conversation.instagram_username.replace(/^@+/, "")}`
+                                        ? headerConversation.instagram_username
+                                            ? `@${headerConversation.instagram_username.replace(/^@+/, "")}`
                                             : "Instagram"
-                                        : conversation.phone ?? "Sem telefone"}
+                                        : headerConversation.phone ?? "Sem telefone"}
                                 </div>
 
                                 <div className="mt-1 flex min-w-0 items-center gap-1.5 text-sm text-slate-500">
                                     <MapPin size={13} className="shrink-0"/>
-                                    <span className="truncate">{conversation.unit_name ?? "Sem unidade"}</span>
+                                    <span className="truncate">{headerConversation.unit_name ?? "Sem unidade"}</span>
                                 </div>
                             </>
                         ) : (
@@ -2629,7 +2633,7 @@ function formatAttachmentSize(bytes: number) {
 function ChatPanelSkeleton() {
     return (
         <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
-            <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-slate-100 px-3 py-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-4 py-2.5">
                 <div className="flex min-w-[110px] flex-1 items-center gap-2">
                     <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
 
@@ -2639,10 +2643,10 @@ function ChatPanelSkeleton() {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
-                    <Skeleton className="h-6 w-28 rounded-full" />
+                    <Skeleton className="h-6 w-14 rounded-full" />
                     <Skeleton className="h-6 w-10 rounded-full" />
                 </div>
-                <div className="ml-auto flex shrink-0 items-center gap-1">
+                <div className="ml-auto flex shrink-0 items-center gap-2">
                     <Skeleton className="h-8 w-20 rounded-lg max-sm:w-9" />
                     {Array.from({length: 5}, (_, index) => (
                         <Skeleton key={index} className="h-8 w-9 rounded-lg" />
