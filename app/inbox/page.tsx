@@ -20,7 +20,6 @@ import {
     PanelRightClose,
     PanelRightOpen,
     Search,
-    Tag,
     Send,
     ArrowLeftRight,
     Smile,
@@ -31,8 +30,9 @@ import {FaFacebookF, FaFacebookMessenger, FaInstagram, FaWhatsapp} from "react-i
 
 import {Badge, Card, Skeleton} from "@/components";
 import AdvancedFilterButton from "@/components/ui/AdvancedFilterButton";
-import InboxContactTagsModal from "@/components/inbox/InboxContactTagsModal";
-import { fetchInboxTags } from "@/lib/inbox/tagsApi";
+import InboxContactTagsDropdown from "@/components/inbox/InboxContactTagsDropdown";
+import { fetchInboxTags, setInboxContactTag } from "@/lib/inbox/tagsApi";
+import { applyInboxTagChanges, type InboxTagChange } from "@/lib/inbox/tagAssignments";
 import { getInboxTagColor } from "@/lib/inbox/tagColors";
 import {InitialsAvatar} from "@/components/conversations/InitialsAvatar";
 import {openClientProfile} from "@/components/clientes/PermanentClientProfilePanel";
@@ -47,6 +47,7 @@ import {
     addClientNote,
     fetchInboxThread,
     fetchInboxThreads,
+    updateCachedInboxContactTag,
     getCachedInboxThread,
     fetchPreviousInboxConversation,
     finalizeInboxThread,
@@ -161,7 +162,10 @@ export default function InboxPage() {
     const {status, channel: socialChannel, search, unreadOnly, tagId} = filters;
     const [tagCatalog, setTagCatalog] = useState<InboxTag[]>([]);
     const [tagCatalogError, setTagCatalogError] = useState<string | null>(null);
-    const [tagContact, setTagContact] = useState<{ id: string; name: string } | null>(null);
+    const [tagCatalogLoaded, setTagCatalogLoaded] = useState(false);
+    const [pendingTagChanges, setPendingTagChanges] = useState<InboxTagChange[]>([]);
+    const pendingTagChangesRef = useRef<InboxTagChange[]>([]);
+    const [tagAssignmentError, setTagAssignmentError] = useState<string | null>(null);
     const [searchDraft, setSearchDraft] = useState(search);
     const searchDraftRef = useRef(search);
     const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -241,6 +245,7 @@ export default function InboxPage() {
     const loadTagCatalog = useCallback(() => {
         void fetchInboxTags().then(({ tags }) => {
             setTagCatalog(tags);
+            setTagCatalogLoaded(true);
             setTagCatalogError(null);
         }).catch((error: unknown) => {
             setTagCatalogError(error instanceof Error ? error.message : "Não foi possível carregar as tags.");
@@ -366,6 +371,11 @@ export default function InboxPage() {
         list.request = request;
         return request;
     }, [filters]);
+
+    const loadTagThreadsRef = useRef(loadThreads);
+    useLayoutEffect(() => {
+        loadTagThreadsRef.current = loadThreads;
+    }, [loadThreads]);
 
     const loadMoreThreads = useCallback(() => {
         void loadThreads({ append: true });
@@ -1003,8 +1013,11 @@ export default function InboxPage() {
         canShowInbox && isLoadingThreads && threads.length === 0 && !selectedThread;
 
     const visibleThreads = useMemo(
-        () => unreadOnly ? threads.filter((thread) => thread.unread > 0 || thread.manually_unread) : threads,
-        [threads, unreadOnly],
+        () => threads.map((thread) => applyInboxTagChanges(thread, pendingTagChanges)).filter((thread) =>
+            (!unreadOnly || thread.unread > 0 || thread.manually_unread) &&
+            (!tagId || !pendingTagChanges.some((change) => change.contactId === thread.instagram_user_id && change.tag.id === tagId && !change.assigned)),
+        ),
+        [threads, unreadOnly, tagId, pendingTagChanges],
     );
 
     const selectedListThread =
@@ -1016,6 +1029,45 @@ export default function InboxPage() {
         selectedThread.item_type === selectedItemType;
 
     const taggableConversation = selectedThreadMatchesSelection ? selectedThread : selectedListThread;
+    const tagContactId = taggableConversation?.instagram_user_id ?? null;
+    const tagSource = selectedListThread ?? taggableConversation;
+    const headerTags = tagSource ? applyInboxTagChanges(tagSource, pendingTagChanges).tags ?? [] : [];
+    const selectedTagContactRef = useRef(tagContactId);
+    useLayoutEffect(() => {
+        selectedTagContactRef.current = tagContactId;
+    }, [tagContactId]);
+
+    async function toggleContactTag(tag: InboxTag, assigned: boolean) {
+        if (!tagContactId || pendingTagChangesRef.current.some((change) => change.contactId === tagContactId && change.tag.id === tag.id)) return;
+
+        const change: InboxTagChange = { contactId: tagContactId, tag, assigned };
+        pendingTagChangesRef.current = [...pendingTagChangesRef.current, change];
+        setPendingTagChanges(pendingTagChangesRef.current);
+        setTagAssignmentError(null);
+
+        try {
+            await setInboxContactTag(change.contactId, tag.id, assigned);
+            // Only commit the changed tag, never overwrite other tags or message state.
+            updateCachedInboxContactTag(change);
+            setThreads((current) => current.map((thread) => applyInboxTagChanges(thread, [change])));
+            setSelectedThread((current) => current ? applyInboxTagChanges(current, [change]) : current);
+            // Keep the optimistic overlay until the post-write refresh finishes.
+            await Promise.all([
+                loadTagThreadsRef.current(),
+                selectedTagContactRef.current === change.contactId
+                    ? sendSelectionRef.current.reload({ force: true })
+                    : Promise.resolve(),
+            ]);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "Não foi possível atualizar a tag.";
+            setTagAssignmentError(message);
+            // The overlay rolls back without reverting any other successful changes.
+            void loadTagThreadsRef.current();
+        } finally {
+            pendingTagChangesRef.current = pendingTagChangesRef.current.filter((entry) => entry !== change);
+            setPendingTagChanges(pendingTagChangesRef.current);
+        }
+    }
 
     const displayedMessages = useMemo<InboxMessage[]>(() => {
         return [
@@ -1173,7 +1225,7 @@ export default function InboxPage() {
                                 <ChatPanel
                                     conversation={selectedThreadMatchesSelection ? selectedThread : null}
                                     headerConversation={taggableConversation}
-                                    headerTags={selectedListThread?.tags ?? taggableConversation?.tags ?? []}
+                                    headerTags={headerTags}
                                     clientId={selectedClientId}
                                     itemId={selectedId}
                                     itemType={selectedItemType}
@@ -1188,10 +1240,14 @@ export default function InboxPage() {
                                     onConfirmSend={applyConfirmedSendResult}
                                     onFinalizeConversation={handleFinalizeConversation}
                                     onTransferConversation={() => setTransferModalOpen(true)}
-                                    canTag={Boolean(taggableConversation?.instagram_user_id)}
-                                    onOpenTags={() => {
-                                        if (taggableConversation?.instagram_user_id) setTagContact({ id: taggableConversation.instagram_user_id, name: taggableConversation.name });
-                                    }}
+                                    tagContactId={tagContactId}
+                                    tagCatalog={tagCatalog}
+                                    tagCatalogLoaded={tagCatalogLoaded}
+                                    tagCatalogError={tagCatalogError}
+                                    pendingTagIds={pendingTagChanges.filter((change) => change.contactId === tagContactId).map((change) => change.tag.id)}
+                                    tagAssignmentError={tagAssignmentError}
+                                    onOpenTags={loadTagCatalog}
+                                    onToggleTag={toggleContactTag}
                                     onSchedule={() => setSchedulingPanelOpen(true)}
                                     customerPanelOpen={customerPanelOpen}
                                     onToggleCustomerPanel={toggleCustomerPanel}
@@ -1307,15 +1363,6 @@ export default function InboxPage() {
                         : null
                 }
             />
-            {tagContact && (
-                <InboxContactTagsModal
-                    key={tagContact.id}
-                    contactId={tagContact.id}
-                    contactName={tagContact.name}
-                    onClose={() => setTagContact(null)}
-                    onUpdated={() => { void loadThreads(); void loadSelectedThread({force: true}); }}
-                />
-            )}
         </main>
     );
 }
@@ -1644,8 +1691,14 @@ function ChatPanel({
                        onConfirmSend,
                        onFinalizeConversation,
                        onTransferConversation,
-                       canTag,
+                       tagContactId,
+                       tagCatalog,
+                       tagCatalogLoaded,
+                       tagCatalogError,
+                       pendingTagIds,
+                       tagAssignmentError,
                        onOpenTags,
+                       onToggleTag,
                        onSchedule,
                        customerPanelOpen,
                        onToggleCustomerPanel,
@@ -1671,8 +1724,14 @@ function ChatPanel({
     onConfirmSend: (result: InboxSendResult) => Promise<void>;
     onFinalizeConversation: () => Promise<void>;
     onTransferConversation: () => void;
-    canTag: boolean;
+    tagContactId: string | null;
+    tagCatalog: InboxTag[];
+    tagCatalogLoaded: boolean;
+    tagCatalogError: string | null;
+    pendingTagIds: string[];
+    tagAssignmentError: string | null;
     onOpenTags: () => void;
+    onToggleTag: (tag: InboxTag, assigned: boolean) => Promise<void>;
     onSchedule: () => void;
     customerPanelOpen: boolean;
     onToggleCustomerPanel: () => void;
@@ -1928,16 +1987,17 @@ function ChatPanel({
                         </button>
                     )}
                     <div role="group" aria-label="Ações da conversa" className="flex shrink-0 items-center">
-                    <button
-                        type="button"
-                        disabled={!canTag}
-                        title="Tags"
-                        aria-label="Tags"
-                        onClick={onOpenTags}
-                        className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                        <Tag size={16}/>
-                    </button>
+                    <InboxContactTagsDropdown
+                        key={tagContactId ?? "no-contact"}
+                        disabled={!tagContactId}
+                        tags={tagCatalog}
+                        assigned={headerTags}
+                        loaded={tagCatalogLoaded}
+                        error={tagCatalogError}
+                        pendingIds={pendingTagIds}
+                        onOpen={onOpenTags}
+                        onToggle={onToggleTag}
+                    />
 
                     <button
                         type="button"
@@ -1997,6 +2057,7 @@ function ChatPanel({
                 </div>
             </div>
 
+            {tagAssignmentError && <p role="alert" className="shrink-0 bg-red-soft px-4 py-2 text-xs text-red">{tagAssignmentError}</p>}
             <ChatMessageList
                 className="min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-3 py-4"
                 transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}

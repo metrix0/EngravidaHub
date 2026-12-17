@@ -10,6 +10,7 @@ import type {
     InboxThreadListItem,
     InboxThreadsResponse,
 } from "@/types/inbox";
+import { applyInboxTagChanges, type InboxTagChange } from "@/lib/inbox/tagAssignments";
 
 export const INBOX_THREAD_CACHE_CHANGED_EVENT =
     "inbox-thread-cache-changed";
@@ -90,6 +91,22 @@ function getDetailCacheKey(itemId: string, itemType: InboxItemType) {
 export function getCachedInboxThread(itemId: string, itemType: InboxItemType) {
     const cached = threadDetailCache.get(getDetailCacheKey(itemId, itemType));
     return cached ? cloneThreadResponse(cached) : null;
+}
+
+/** Preserve confirmed tag changes in cached lists/details, without touching pending sends. */
+export function updateCachedInboxContactTag(change: InboxTagChange) {
+    for (const [key, response] of threadDetailCache) {
+        if (response.item.instagram_user_id !== change.contactId) continue;
+        threadDetailCache.set(key, { ...response, item: applyInboxTagChanges(response.item, [change]) });
+        threadDetailFreshUntil.delete(key);
+    }
+    for (const [key, entry] of threadListCache) {
+        threadListCache.set(key, {
+            response: { ...entry.response, items: entry.response.items.map((item) => applyInboxTagChanges(item, [change])) },
+            // Tagged-filter membership may have changed, so always revalidate.
+            freshUntil: 0,
+        });
+    }
 }
 
 function getThreadListCacheKey(params: URLSearchParams) {

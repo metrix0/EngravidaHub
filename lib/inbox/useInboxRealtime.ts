@@ -289,6 +289,11 @@ export function useInboxRealtime({
         notificationHandlerRef.current = (change) => {
             if (disposed) return;
             if (change.table === "inbox_tags") onTagsChange?.();
+            if (change.table === "inbox_tags" || change.table === "inbox_contact_tags") {
+                scheduleThreadRefresh();
+                if (selectedItemId) scheduleSelectedRefresh();
+                return;
+            }
             if (isInboxOptimisticSendPending(change.thread_id) &&
                 (change.table === "thread" || change.sender_type === "attendant")) return;
             scheduleThreadRefresh();
