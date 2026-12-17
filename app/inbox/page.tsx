@@ -1048,7 +1048,7 @@ export default function InboxPage() {
                     transition: bottom 220ms ease, background-color 150ms ease, box-shadow 150ms ease, scale 150ms ease;
                 }
 
-                body:has([data-inbox-page] [data-inbox-layout][data-customer-panel-open="true"]) button[aria-label="Abrir chats e assistente IA"] {
+                body:has([data-inbox-page] [data-inbox-layout][data-customer-panel-open="false"]) button[aria-label="Abrir chats e assistente IA"] {
                     bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
                 }
 
