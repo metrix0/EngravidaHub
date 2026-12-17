@@ -1034,6 +1034,11 @@ export default function InboxPage() {
         selectedThreadMatchesSelection && selectedThread
             ? selectedThread.client_id
             : selectedListThread?.client_id ?? null;
+    const selectedProfileId = selectedClientId ?? (
+        taggableConversation?.instagram_user_id
+            ? `social:${taggableConversation.instagram_user_id}`
+            : null
+    );
 
     return (
         <main data-inbox-page className="flex h-screen w-screen overflow-hidden bg-white text-slate-900">
@@ -1200,8 +1205,9 @@ export default function InboxPage() {
                                     hasOlderConversations={hasOlderConversations}
                                     isLoadingHistory={isLoadingHistory}
                                     isLoading={isClientLoading}
+                                    canOpenClientProfile={Boolean(selectedProfileId)}
                                     onOpenClientProfile={() => {
-                                        if (selectedClientId) openClientProfile(selectedClientId);
+                                        if (selectedProfileId) openClientProfile(selectedProfileId);
                                     }}
                                 />
 
@@ -1223,8 +1229,9 @@ export default function InboxPage() {
                                         onMoveStage={handleMoveStage}
                                         onAddNote={handleAddNote}
                                         onClose={toggleCustomerPanel}
+                                        canOpenClientProfile={Boolean(selectedProfileId)}
                                         onOpenClientProfile={() => {
-                                            if (selectedClientId) openClientProfile(selectedClientId);
+                                            if (selectedProfileId) openClientProfile(selectedProfileId);
                                         }}
                                     />
                                     </div>
@@ -1644,6 +1651,7 @@ function ChatPanel({
                        hasOlderConversations,
                        isLoadingHistory,
                        isLoading,
+                       canOpenClientProfile,
                        onOpenClientProfile,
                    }: {
     conversation: Conversation | null;
@@ -1669,6 +1677,7 @@ function ChatPanel({
     hasOlderConversations: boolean;
     isLoadingHistory: boolean;
     isLoading: boolean;
+    canOpenClientProfile: boolean;
     onOpenClientProfile: () => void;
 }) {
     const [messageText, setMessageText] = useState("");
@@ -1860,11 +1869,11 @@ function ChatPanel({
                 className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-slate-100 px-3 py-2">
                 <button
                     type="button"
-                    disabled={!clientId}
+                    disabled={!canOpenClientProfile}
                     onClick={onOpenClientProfile}
-                    title={clientId ? `Abrir perfil de ${headerName}` : undefined}
+                    title={canOpenClientProfile ? `Abrir perfil de ${headerName}` : undefined}
                     className={`flex min-w-[110px] flex-1 items-center gap-2 text-left ${
-                        clientId
+                        canOpenClientProfile
                             ? "cursor-pointer transition-opacity hover:opacity-80"
                             : "cursor-default"
                     }`}
@@ -2233,7 +2242,8 @@ function CustomerPanel({
                            onMoveStage,
                            onAddNote,
                            onClose,
-                           onOpenClientProfile,
+                           canOpenClientProfile,
+                       onOpenClientProfile,
                        }: {
     conversation: Conversation | null;
     headerConversation: Pick<Conversation, "name" | "channel"> | Pick<InboxThreadListItem, "name" | "channel"> | null;
@@ -2241,6 +2251,7 @@ function CustomerPanel({
     onMoveStage: (direction: "previous" | "next") => Promise<void>;
     onAddNote: (text: string) => Promise<void>;
     onClose: () => void;
+    canOpenClientProfile: boolean;
     onOpenClientProfile: () => void;
 }) {
     const [noteText, setNoteText] = useState("");
@@ -2282,9 +2293,10 @@ function CustomerPanel({
             <button
                 type="button"
                 onClick={onOpenClientProfile}
-                disabled={!clientId}
+                disabled={!canOpenClientProfile}
+                title={canOpenClientProfile ? `Abrir perfil de ${headerName}` : undefined}
                 className={`mb-5 flex w-full items-center justify-between px-1 py-2 text-left ${
-                    clientId
+                    canOpenClientProfile
                         ? "cursor-pointer transition-opacity hover:opacity-80"
                         : "cursor-default"
                 }`}>
@@ -2327,7 +2339,7 @@ function CustomerPanel({
                     </div>
                 </div>
 
-                {clientId ? (
+                {canOpenClientProfile ? (
                     <ChevronRight
                         size={18}
                         className="shrink-0 text-slate-400"
