@@ -1454,7 +1454,7 @@ function ConversationListItem({
                         {conversation.preview}
                     </div>
                     {conversation.unread ? (
-                        <span className="h-5 min-w-5 shrink-0 whitespace-nowrap rounded-full bg-brand px-1 text-center text-xs/5 font-bold tabular-nums text-white">
+                        <span className="h-5 min-w-5 shrink-0 whitespace-nowrap rounded-full bg-brand px-1 text-center text-[10px]/5 font-bold tabular-nums text-white">
                             {conversation.unread}
                         </span>
                     ) : conversation.manually_unread ? (
@@ -1738,7 +1738,7 @@ function ChatPanel({
 
                 <div className="flex shrink-0 items-center gap-2">
                     <span
-                        className={`whitespace-nowrap rounded-xl px-3 py-2 text-xs font-bold ${
+                        className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${
                             conversation?.status === "closed"
                                 ? "bg-slate-100 text-slate-600"
                                 : "bg-green-soft text-green"
@@ -1749,7 +1749,7 @@ function ChatPanel({
                             : "Em atendimento"}
                     </span>
 
-                    <span className="whitespace-nowrap rounded-xl bg-brand-soft px-3 py-2 text-xs font-bold text-brand">
+                    <span className="whitespace-nowrap rounded-full bg-brand-soft px-2.5 py-1 text-xs font-bold text-brand">
                         FIV
                     </span>
 
@@ -2456,8 +2456,8 @@ function ChatPanelSkeleton() {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
-                    <Skeleton className="h-9 w-28 rounded-xl" />
-                    <Skeleton className="h-9 w-16 rounded-xl" />
+                    <Skeleton className="h-6 w-28 rounded-full" />
+                    <Skeleton className="h-6 w-10 rounded-full" />
                     <Skeleton className="h-11 w-11 rounded-xl" />
                     <Skeleton className="h-11 w-11 rounded-xl" />
                 </div>
