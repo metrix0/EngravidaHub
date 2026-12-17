@@ -25,7 +25,7 @@ const saved = { id: 'saved-1', text: 'Olá', sender_type: 'attendant', sent_at: 
 
 async function cacheRace(confirmBeforeReload) {
     let resolveReload, resolveSend;
-    const api = load('lib/inbox/inboxApi.ts', {}, {
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
         fetch: async (url, init) => {
             if (init.method === 'POST') return new Promise(resolve => { resolveSend = resolve; });
             if (!resolveReload) return new Promise(resolve => { resolveReload = resolve; });
@@ -105,7 +105,7 @@ async function persistenceRetry(failures, social = true) {
 async function incomingDuringSend() {
     let resolveSend;
     let snapshot = detail([]);
-    const api = load('lib/inbox/inboxApi.ts', {}, {
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
         fetch: async (url, init) => init?.method === 'POST'
             ? new Promise(resolve => { resolveSend = resolve; })
             : response(snapshot),
@@ -129,7 +129,7 @@ async function incomingDuringSend() {
 async function queuedSendAndStaleHistory() {
     let snapshot = detail([]);
     const posted = [];
-    const api = load('lib/inbox/inboxApi.ts', {}, {
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
         fetch: async (_url, init) => {
             if (init?.method !== 'POST') return response(snapshot);
             posted.push(JSON.parse(init.body).text);
@@ -155,7 +155,7 @@ async function queuedSendAndStaleHistory() {
 
 async function acceptedBeforeHistory() {
     let snapshot = detail([]);
-    const api = load('lib/inbox/inboxApi.ts', {}, {
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
         fetch: async (_url, init) => init?.method === 'POST'
             ? response({ ok: true, message: null, thread_id: 'thread-1', reopened: false, persisted: false, provider_external_id: 'expected' })
             : response(structuredClone(snapshot)),
@@ -175,7 +175,7 @@ async function acceptedBeforeHistory() {
 async function rollbackKeepsIncoming() {
     let resolveSend;
     let snapshot = detail([]);
-    const api = load('lib/inbox/inboxApi.ts', {}, {
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
         fetch: async (_url, init) => init?.method === 'POST'
             ? new Promise(resolve => { resolveSend = resolve; })
             : response(snapshot),
@@ -194,7 +194,7 @@ async function rollbackKeepsIncoming() {
 async function lostResponse() {
     const requests = [];
     let attempts = 0;
-    const api = load('lib/inbox/inboxApi.ts', {}, {
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
         setTimeout: callback => callback(),
         fetch: async (url, init) => {
             requests.push(JSON.parse(init.body));
@@ -213,7 +213,7 @@ async function lostResponse() {
 async function unresolvedSend() {
     const ids = [];
     let complete = false;
-    const api = load('lib/inbox/inboxApi.ts', {}, {
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
         setTimeout: callback => callback(),
         fetch: async (url, init) => {
             ids.push(JSON.parse(init.body).submission_id);
@@ -519,7 +519,31 @@ async function humanAgentDetailRoute() {
     console.log("PASS: " + count + " actual GET-detail route window scenarios (mocked DB)");
 }
 
+function optimisticContactTags() {
+    const { applyInboxTagChanges } = load('lib/inbox/tagAssignments.ts');
+    const a = { id: 'a', name: 'Alfa', color: 'blue' };
+    const b = { id: 'b', name: 'Beta', color: 'green' };
+    const c = { id: 'c', name: 'Gama', color: 'red' };
+    const item = { id: 'thread', instagram_user_id: 'contact', tags: [a], messages: [{ id: 'new' }], unread: 2 };
+    const add = { contactId: 'contact', tag: b, assigned: true };
+    const remove = { contactId: 'contact', tag: a, assigned: false };
+    const ids = value => JSON.stringify(value.tags.map(tag => tag.id));
+    assert.equal(ids(applyInboxTagChanges(item, [add])), '["a","b"]');
+    assert.equal(ids(applyInboxTagChanges(item, [add, remove])), '["b"]');
+    assert.equal(ids(applyInboxTagChanges(item, [remove])), '[]');
+    assert.equal(applyInboxTagChanges(item, []), item);
+    assert.equal(ids(item), '["a"]');
+    assert.equal(ids(applyInboxTagChanges({ ...item, tags: [a, c] }, [add, remove])), '["b","c"]');
+    assert.equal(applyInboxTagChanges(item, [add]).messages, item.messages);
+    assert.equal(applyInboxTagChanges(item, [add]).unread, 2);
+    assert.equal(applyInboxTagChanges(item, [{ ...add, contactId: 'other' }]), item);
+    assert.equal(ids(applyInboxTagChanges({ ...item, tags: [a, b] }, [add])), '["a","b"]');
+    assert.equal(applyInboxTagChanges({ ...item, tags: [a, { ...b, color: 'pink' }] }, [add]).tags[1].color, 'pink');
+    console.log('PASS: 11 optimistic contact-tag assertions');
+}
+
 (async () => {
+    optimisticContactTags();
     await humanAgentReplyWindow();
     await humanAgentDetailRoute();
     await humanAgentSendRoute();
