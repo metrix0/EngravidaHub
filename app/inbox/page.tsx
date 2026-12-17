@@ -17,6 +17,7 @@ import {
     Mail,
     MessagesSquare,
     Paperclip, Pin,
+    PanelRight,
     Search,
     Send,
     ArrowLeftRight,
@@ -73,6 +74,7 @@ import type {
 type Conversation = InboxThreadDetail;
 
 const PAGE_SIZE = 50;
+const CUSTOMER_PANEL_STORAGE_KEY = "engravidahub:inbox:customer-panel-open";
 const LOAD_MORE_DISTANCE = 240;
 const INITIAL_THREAD_FILTERS: ThreadFilters = {status: "open", channel: "Instagram", search: "", unreadOnly: false};
 type ThreadFilters = {
@@ -168,6 +170,21 @@ export default function InboxPage() {
     });
     const [selectedThread, setSelectedThread] = useState<InboxThreadDetail | null>(null);
     const [schedulingPanelOpen, setSchedulingPanelOpen] = useState(false);
+    const [customerPanelOpen, setCustomerPanelOpen] = useState(false);
+
+    useEffect(() => {
+        try {
+            setCustomerPanelOpen(window.localStorage.getItem(CUSTOMER_PANEL_STORAGE_KEY) === "true");
+        } catch { /* Storage may be unavailable. Keep the default. */ }
+    }, []);
+
+    function toggleCustomerPanel() {
+        const next = !customerPanelOpen;
+        setCustomerPanelOpen(next);
+        try {
+            window.localStorage.setItem(CUSTOMER_PANEL_STORAGE_KEY, String(next));
+        } catch { /* The toggle still works for this session. */ }
+    }
     const [transferModalOpen, setTransferModalOpen] = useState(false);
 
     const [isLoadingThreads, setIsLoadingThreads] = useState(true);
@@ -998,13 +1015,13 @@ export default function InboxPage() {
             <SidePanel affectLayout={false} defaultExpanded={false}/>
 
             <section
-                className="flex h-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto gap-3 px-3 py-3 md:grid md:h-screen md:snap-none md:grid-cols-[minmax(270px,22vw)_minmax(420px,1fr)_minmax(285px,22vw)] md:overflow-x-visible"
+                className={`flex h-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto gap-3 px-3 py-3 md:grid md:h-screen md:snap-none md:grid-cols-[minmax(270px,22vw)_minmax(0,1fr)] md:overflow-x-visible ${customerPanelOpen ? "lg:grid-cols-[minmax(270px,22vw)_minmax(0,1fr)_minmax(285px,22vw)]" : ""}`}
             >
                 {isLoadingCurrentAttendant ? (
                     <>
                         <ConversationListSkeleton />
                         <ChatPanelSkeleton />
-                        <CustomerPanelSkeleton />
+                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><CustomerPanelSkeleton /></div>}
                     </>
                 ) : isNotLinkedToAttendant ? (
                     <InboxAccessState
@@ -1023,7 +1040,7 @@ export default function InboxPage() {
                     <>
                         <ConversationListSkeleton />
                         <ChatPanelSkeleton />
-                        <CustomerPanelSkeleton />
+                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><CustomerPanelSkeleton /></div>}
                     </>
                 ) : (
                     <>
@@ -1082,6 +1099,9 @@ export default function InboxPage() {
                                     onConfirmSend={applyConfirmedSendResult}
                                     onFinalizeConversation={handleFinalizeConversation}
                                     onTransferConversation={() => setTransferModalOpen(true)}
+                                    onSchedule={() => setSchedulingPanelOpen(true)}
+                                    customerPanelOpen={customerPanelOpen}
+                                    onToggleCustomerPanel={toggleCustomerPanel}
                                     canFinalize={
                                         selectedItemType === "thread" &&
                                         selectedThreadMatchesSelection &&
@@ -1097,19 +1117,26 @@ export default function InboxPage() {
                                     }}
                                 />
 
-                                <CustomerPanel
-                                    conversation={selectedThreadMatchesSelection ? selectedThread : null}
-                                    headerConversation={
-                                        selectedThreadMatchesSelection ? selectedThread : selectedListThread
-                                    }
-                                    clientId={selectedClientId}
-                                    onMoveStage={handleMoveStage}
-                                    onAddNote={handleAddNote}
-                                    onSchedule={() => setSchedulingPanelOpen(true)}
-                                    onOpenClientProfile={() => {
-                                        if (selectedClientId) openClientProfile(selectedClientId);
-                                    }}
-                                />
+                                <div
+                                    id="inbox-customer-panel"
+                                    className={customerPanelOpen
+                                        ? "fixed inset-y-3 right-3 z-40 w-[min(320px,calc(100vw-24px))] min-h-0 min-w-0 lg:static lg:z-auto lg:w-auto"
+                                        : "hidden"}
+                                >
+                                    <CustomerPanel
+                                        conversation={selectedThreadMatchesSelection ? selectedThread : null}
+                                        headerConversation={
+                                            selectedThreadMatchesSelection ? selectedThread : selectedListThread
+                                        }
+                                        clientId={selectedClientId}
+                                        onMoveStage={handleMoveStage}
+                                        onAddNote={handleAddNote}
+                                        onClose={toggleCustomerPanel}
+                                        onOpenClientProfile={() => {
+                                            if (selectedClientId) openClientProfile(selectedClientId);
+                                        }}
+                                    />
+                                </div>
                             </>
                         ) : (
                             <>
@@ -1117,7 +1144,7 @@ export default function InboxPage() {
                                     Selecione uma conversa
                                 </div>
 
-                                <div className="rounded-2xl border border-slate-200 bg-white"/>
+                                {customerPanelOpen && <div className="hidden rounded-2xl border border-slate-200 bg-white lg:block"/>}
                             </>
                         )}
                     </>
@@ -1501,6 +1528,9 @@ function ChatPanel({
                        onConfirmSend,
                        onFinalizeConversation,
                        onTransferConversation,
+                       onSchedule,
+                       customerPanelOpen,
+                       onToggleCustomerPanel,
                        canFinalize,
                        isFinalizingConversation,
                        onLoadPreviousConversation,
@@ -1521,6 +1551,9 @@ function ChatPanel({
     onConfirmSend: (result: InboxSendResult) => Promise<void>;
     onFinalizeConversation: () => Promise<void>;
     onTransferConversation: () => void;
+    onSchedule: () => void;
+    customerPanelOpen: boolean;
+    onToggleCustomerPanel: () => void;
     canFinalize: boolean;
     isFinalizingConversation: boolean;
     onLoadPreviousConversation: () => Promise<void>;
@@ -1554,6 +1587,7 @@ function ChatPanel({
 
     const headerName = headerConversation?.name ?? "Carregando conversa";
     const headerChannel = headerConversation?.channel ?? "WhatsApp";
+    const canSchedule = !!conversation && (!!clientId || headerChannel === "Instagram" || headerChannel === "Facebook");
     const isSending = pendingConversations.has(composerId);
     // A closed item can temporarily report can_reply=false while its thread reopens.
     const canReply = conversation?.can_reply || (
@@ -1712,15 +1746,15 @@ function ChatPanel({
     }
 
     return (
-        <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-0">
+        <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
             <div
-                className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-100 px-3 pb-3">
+                className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-3">
                 <button
                     type="button"
                     disabled={!clientId}
                     onClick={onOpenClientProfile}
                     title={clientId ? `Abrir perfil de ${headerName}` : undefined}
-                    className={`flex min-w-0 items-center gap-2 text-left ${
+                    className={`flex min-w-[110px] flex-1 items-center gap-2 text-left ${
                         clientId
                             ? "cursor-pointer transition-opacity hover:opacity-80"
                             : "cursor-default"
@@ -1752,7 +1786,22 @@ function ChatPanel({
                     <span className="whitespace-nowrap rounded-full bg-brand-soft px-2.5 py-1 text-xs font-bold text-brand">
                         FIV
                     </span>
+                </div>
 
+                <div className="ml-auto flex shrink-0 items-center gap-1">
+                    {canSchedule && (
+                        <button
+                            type="button"
+                            onClick={onSchedule}
+                            title="Agendar"
+                            aria-label="Agendar"
+                            className="flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand/90 max-sm:w-11 max-sm:px-0"
+                        >
+                            <CalendarCheck size={17}/>
+                            <span className="hidden sm:inline">Agendar</span>
+                        </button>
+                    )}
+                    <div role="group" aria-label="Ações da conversa" className="flex shrink-0 items-center">
                     <button
                         type="button"
                         disabled={!itemId}
@@ -1761,7 +1810,7 @@ function ChatPanel({
                             if (!itemId) return;
                             openFloatingConversation({type: itemType, id: itemId});
                         }}
-                        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         <Pin size={18} className={"rotate-45 "}/>
                     </button>
@@ -1773,7 +1822,7 @@ function ChatPanel({
                             title="Transferir atendimento"
                             aria-label="Transferir atendimento"
                             onClick={onTransferConversation}
-                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <ArrowLeftRight size={18}/>
                         </button>
@@ -1785,7 +1834,7 @@ function ChatPanel({
                             disabled={!canFinalize || !itemId || isFinalizingConversation || isSending}
                             title="Finalizar conversa"
                             onClick={() => void onFinalizeConversation()}
-                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-red/30 hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {isFinalizingConversation ? (
                                 <LoaderCircle size={18} className="animate-spin"/>
@@ -1794,10 +1843,25 @@ function ChatPanel({
                             )}
                         </button>
                     )}
+                    </div>
+                    <div className="ml-1 flex shrink-0 items-center border-l border-slate-200 pl-1">
+                        <button
+                            type="button"
+                            title={customerPanelOpen ? "Ocultar painel do cliente" : "Mostrar painel do cliente"}
+                            aria-label={customerPanelOpen ? "Ocultar painel do cliente" : "Mostrar painel do cliente"}
+                            aria-expanded={customerPanelOpen}
+                            aria-controls="inbox-customer-panel"
+                            onClick={onToggleCustomerPanel}
+                            className={`flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors ${customerPanelOpen ? "bg-brand-soft text-brand" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"}`}
+                        >
+                            <PanelRight size={18}/>
+                        </button>
+                    </div>
                 </div>
             </div>
 
             <ChatMessageList
+                className="min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-3 py-4"
                 transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}
                 messages={displayMessages}
                 isLoading={isLoading && !conversation}
@@ -1823,7 +1887,7 @@ function ChatPanel({
                 }
             />
 
-            <div className="shrink-0 border-t border-slate-100 p-1 px-2 pb-0">
+            <div className="shrink-0 border-t border-slate-100 p-2">
                 {sendError ? (
                     <div className="mb-2 rounded-xl bg-red-soft px-3 py-2 text-xs font-semibold text-red">
                         {sendError}
@@ -2048,7 +2112,7 @@ function CustomerPanel({
                            clientId,
                            onMoveStage,
                            onAddNote,
-                           onSchedule,
+                           onClose,
                            onOpenClientProfile,
                        }: {
     conversation: Conversation | null;
@@ -2056,7 +2120,7 @@ function CustomerPanel({
     clientId: string | null;
     onMoveStage: (direction: "previous" | "next") => Promise<void>;
     onAddNote: (text: string) => Promise<void>;
-    onSchedule: () => void;
+    onClose: () => void;
     onOpenClientProfile: () => void;
 }) {
     const [noteText, setNoteText] = useState("");
@@ -2064,10 +2128,6 @@ function CustomerPanel({
 
     const headerName = headerConversation?.name ?? "Carregando cliente";
     const headerChannel = headerConversation?.channel ?? "WhatsApp";
-    const canSchedule =
-        !!clientId ||
-        headerChannel === "Instagram" ||
-        headerChannel === "Facebook";
 
     async function handleAddNote() {
         const text = noteText.trim();
@@ -2088,11 +2148,16 @@ function CustomerPanel({
         <aside
             className={`h-full min-h-0 min-w-0 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${scrollbarClass}`}
         >
-            <h2 className="mb-4 text-lg font-bold text-slate-950">
-                {headerChannel === "Instagram"
-                    ? "Usuário do Instagram"
-                    : "Cliente"}
-            </h2>
+            <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-950">
+                    {headerChannel === "Instagram"
+                        ? "Usuário do Instagram"
+                        : "Cliente"}
+                </h2>
+                <button type="button" onClick={onClose} title="Ocultar painel do cliente" aria-label="Ocultar painel do cliente" className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 lg:hidden">
+                    <X size={18}/>
+                </button>
+            </div>
 
             <button
                 type="button"
@@ -2152,17 +2217,6 @@ function CustomerPanel({
 
             {conversation ? (
                 <>
-                    {canSchedule ? (
-                        <button
-                            type="button"
-                            onClick={onSchedule}
-                            className="mb-5 flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand/90"
-                        >
-                            <CalendarCheck size={17}/>
-                            Agendar
-                        </button>
-                    ) : null}
-
                     {clientId ? (
                         <>
                     <PanelBlock>
@@ -2313,7 +2367,7 @@ function InboxAccessState({
     disabled?: boolean;
 }) {
     return (
-        <div className="col-span-3 flex h-full items-center justify-center">
+        <div className="col-span-full flex h-full items-center justify-center">
             <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
                 <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
                     <MessagesSquare size={24}/>
@@ -2445,10 +2499,10 @@ function formatAttachmentSize(bytes: number) {
 
 function ChatPanelSkeleton() {
     return (
-        <Card className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-0">
-            <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-slate-100 px-3 pb-3">
-                <div className="flex min-w-0 items-center gap-2">
-                    <Skeleton className="h-9 w-9 rounded-full" />
+        <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-3">
+                <div className="flex min-w-[110px] flex-1 items-center gap-2">
+                    <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
 
                     <div className="min-w-0">
                         <Skeleton className="h-5 w-40 max-w-full rounded-lg" />
@@ -2458,12 +2512,16 @@ function ChatPanelSkeleton() {
                 <div className="flex shrink-0 items-center gap-2">
                     <Skeleton className="h-6 w-28 rounded-full" />
                     <Skeleton className="h-6 w-10 rounded-full" />
-                    <Skeleton className="h-11 w-11 rounded-xl" />
-                    <Skeleton className="h-11 w-11 rounded-xl" />
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-1">
+                    <Skeleton className="h-11 w-24 rounded-xl max-sm:w-11" />
+                    {Array.from({length: 4}, (_, index) => (
+                        <Skeleton key={index} className="h-11 w-11 rounded-xl" />
+                    ))}
                 </div>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-6 overflow-hidden bg-slate-50/40 px-5 py-5">
+            <div className="min-h-0 flex-1 space-y-6 overflow-hidden bg-slate-50/40 px-3 py-4">
                 <div className="flex items-center justify-center gap-4">
                     <Skeleton className="h-px w-44 rounded-lg" />
                     <Skeleton className="h-6 w-16 rounded-lg" />
@@ -2478,7 +2536,7 @@ function ChatPanelSkeleton() {
                 </div>
             </div>
 
-            <div className="shrink-0 border-t border-slate-100 p-1 px-2 pb-0">
+            <div className="shrink-0 border-t border-slate-100 p-2">
                 <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
                     <Skeleton className="h-10 min-w-0 flex-1 rounded-lg" />
 
