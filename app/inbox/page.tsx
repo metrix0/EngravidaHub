@@ -17,7 +17,8 @@ import {
     Mail,
     MessagesSquare,
     Paperclip, Pin,
-    PanelRight,
+    PanelRightClose,
+    PanelRightOpen,
     Search,
     Send,
     ArrowLeftRight,
@@ -1011,17 +1012,71 @@ export default function InboxPage() {
             : selectedListThread?.client_id ?? null;
 
     return (
-        <main className="flex h-screen w-screen overflow-hidden bg-white text-slate-900">
+        <main data-inbox-page className="flex h-screen w-screen overflow-hidden bg-white text-slate-900">
+            <style>{`
+                body:has([data-inbox-page]) button[aria-label="Abrir chats e assistente IA"] {
+                    bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+                }
+
+                [data-inbox-customer-column] {
+                    transition: opacity 220ms ease, transform 220ms ease, visibility 220ms;
+                }
+
+                [data-inbox-customer-column][data-open="false"] {
+                    opacity: 0;
+                    visibility: hidden;
+                    pointer-events: none;
+                    transform: translateX(calc(100% + 12px));
+                }
+
+                @media (min-width: 1024px) {
+                    [data-inbox-layout] {
+                        grid-template-columns: minmax(282px, calc(22vw + 12px)) minmax(0, 1fr) 0px;
+                        column-gap: 0;
+                        transition: grid-template-columns 220ms ease;
+                    }
+
+                    [data-inbox-layout][data-customer-panel-open="true"] {
+                        grid-template-columns: minmax(282px, calc(22vw + 12px)) minmax(0, 1fr) max(297px, calc(22vw + 12px));
+                    }
+
+                    [data-inbox-list-column] {
+                        margin-right: 12px;
+                    }
+
+                    [data-inbox-customer-column] {
+                        overflow: hidden;
+                    }
+
+                    [data-inbox-customer-column][data-open="false"] {
+                        transform: none;
+                    }
+
+                    [data-inbox-customer-content] {
+                        width: max(285px, 22vw);
+                        height: 100%;
+                        margin-left: 12px;
+                    }
+                }
+
+                @media (prefers-reduced-motion: reduce) {
+                    [data-inbox-layout], [data-inbox-customer-column] {
+                        transition: none;
+                    }
+                }
+            `}</style>
             <SidePanel affectLayout={false} defaultExpanded={false}/>
 
             <section
-                className={`flex h-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto gap-3 px-3 py-3 md:grid md:h-screen md:snap-none md:grid-cols-[minmax(270px,22vw)_minmax(0,1fr)] md:overflow-x-visible ${customerPanelOpen ? "lg:grid-cols-[minmax(270px,22vw)_minmax(0,1fr)_minmax(285px,22vw)]" : ""}`}
+                data-inbox-layout
+                data-customer-panel-open={customerPanelOpen}
+                className="flex h-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto gap-3 px-3 py-3 md:grid md:h-screen md:snap-none md:grid-cols-[minmax(270px,22vw)_minmax(0,1fr)] md:overflow-x-visible"
             >
                 {isLoadingCurrentAttendant ? (
                     <>
                         <ConversationListSkeleton />
                         <ChatPanelSkeleton />
-                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><CustomerPanelSkeleton /></div>}
+                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><div data-inbox-customer-content><CustomerPanelSkeleton /></div></div>}
                     </>
                 ) : isNotLinkedToAttendant ? (
                     <InboxAccessState
@@ -1040,7 +1095,7 @@ export default function InboxPage() {
                     <>
                         <ConversationListSkeleton />
                         <ChatPanelSkeleton />
-                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><CustomerPanelSkeleton /></div>}
+                        {customerPanelOpen && <div className="hidden min-h-0 min-w-0 lg:block"><div data-inbox-customer-content><CustomerPanelSkeleton /></div></div>}
                     </>
                 ) : (
                     <>
@@ -1119,10 +1174,13 @@ export default function InboxPage() {
 
                                 <div
                                     id="inbox-customer-panel"
-                                    className={customerPanelOpen
-                                        ? "fixed inset-y-3 right-3 z-40 w-[min(320px,calc(100vw-24px))] min-h-0 min-w-0 lg:static lg:z-auto lg:w-auto"
-                                        : "hidden"}
+                                    data-inbox-customer-column
+                                    data-open={customerPanelOpen}
+                                    aria-hidden={!customerPanelOpen}
+                                    inert={!customerPanelOpen}
+                                    className="fixed inset-y-3 right-3 z-40 w-[min(320px,calc(100vw-24px))] min-h-0 min-w-0 lg:static lg:z-auto lg:w-auto"
                                 >
+                                    <div data-inbox-customer-content className="h-full">
                                     <CustomerPanel
                                         conversation={selectedThreadMatchesSelection ? selectedThread : null}
                                         headerConversation={
@@ -1136,6 +1194,7 @@ export default function InboxPage() {
                                             if (selectedClientId) openClientProfile(selectedClientId);
                                         }}
                                     />
+                                    </div>
                                 </div>
                             </>
                         ) : (
@@ -1144,7 +1203,7 @@ export default function InboxPage() {
                                     Selecione uma conversa
                                 </div>
 
-                                {customerPanelOpen && <div className="hidden rounded-2xl border border-slate-200 bg-white lg:block"/>}
+                                {customerPanelOpen && <div className="hidden min-w-0 lg:block"><div data-inbox-customer-content className="rounded-2xl border border-slate-200 bg-white"/></div>}
                             </>
                         )}
                     </>
@@ -1275,7 +1334,7 @@ function ConversationListPanel({
     }, [conversations, hasMore, isLoading, isLoadingMore, loadMoreError, onLoadMore]);
 
     return (
-        <section className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden md:h-[calc(100%+var(--spacing)*3)] md:min-w-0">
+        <section data-inbox-list-column className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden md:h-[calc(100%+var(--spacing)*3)] md:min-w-0">
             <div className="mb-4 shrink-0">
                 <h1 className="text-3xl font-bold tracking-tight text-slate-950">
                     Inbox
@@ -1748,7 +1807,7 @@ function ChatPanel({
     return (
         <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
             <div
-                className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-3">
+                className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-slate-100 px-3 py-2">
                 <button
                     type="button"
                     disabled={!clientId}
@@ -1770,9 +1829,9 @@ function ChatPanel({
                     </div>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1">
                     <span
-                        className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${
+                        className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-bold ${
                             conversation?.status === "closed"
                                 ? "bg-slate-100 text-slate-600"
                                 : "bg-green-soft text-green"
@@ -1783,7 +1842,7 @@ function ChatPanel({
                             : "Em atendimento"}
                     </span>
 
-                    <span className="whitespace-nowrap rounded-full bg-brand-soft px-2.5 py-1 text-xs font-bold text-brand">
+                    <span className="whitespace-nowrap rounded-full bg-brand-soft px-2 py-1 text-xs font-bold text-brand">
                         FIV
                     </span>
                 </div>
@@ -1795,9 +1854,9 @@ function ChatPanel({
                             onClick={onSchedule}
                             title="Agendar"
                             aria-label="Agendar"
-                            className="flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand/90 max-sm:w-11 max-sm:px-0"
+                            className="flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-brand px-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-brand/90 max-sm:w-9 max-sm:px-0"
                         >
-                            <CalendarCheck size={17}/>
+                            <CalendarCheck size={15}/>
                             <span className="hidden sm:inline">Agendar</span>
                         </button>
                     )}
@@ -1810,9 +1869,9 @@ function ChatPanel({
                             if (!itemId) return;
                             openFloatingConversation({type: itemType, id: itemId});
                         }}
-                        className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        <Pin size={18} className={"rotate-45 "}/>
+                        <Pin size={16} className={"rotate-45 "}/>
                     </button>
 
                     {itemType === "thread" && (
@@ -1822,9 +1881,9 @@ function ChatPanel({
                             title="Transferir atendimento"
                             aria-label="Transferir atendimento"
                             onClick={onTransferConversation}
-                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            <ArrowLeftRight size={18}/>
+                            <ArrowLeftRight size={16}/>
                         </button>
                     )}
 
@@ -1834,17 +1893,17 @@ function ChatPanel({
                             disabled={!canFinalize || !itemId || isFinalizingConversation || isSending}
                             title="Finalizar conversa"
                             onClick={() => void onFinalizeConversation()}
-                            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-slate-500 transition hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-red-soft hover:text-red disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {isFinalizingConversation ? (
-                                <LoaderCircle size={18} className="animate-spin"/>
+                                <LoaderCircle size={16} className="animate-spin"/>
                             ) : (
-                                <Archive size={18}/>
+                                <Archive size={16}/>
                             )}
                         </button>
                     )}
                     </div>
-                    <div className="ml-1 flex shrink-0 items-center border-l border-slate-200 pl-1">
+                    <div className="ml-0.5 flex shrink-0 items-center border-l border-slate-200 pl-0.5">
                         <button
                             type="button"
                             title={customerPanelOpen ? "Ocultar painel do cliente" : "Mostrar painel do cliente"}
@@ -1852,9 +1911,9 @@ function ChatPanel({
                             aria-expanded={customerPanelOpen}
                             aria-controls="inbox-customer-panel"
                             onClick={onToggleCustomerPanel}
-                            className={`flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors ${customerPanelOpen ? "bg-brand-soft text-brand" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"}`}
+                            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
                         >
-                            <PanelRight size={18}/>
+                            {customerPanelOpen ? <PanelRightClose size={16}/> : <PanelRightOpen size={16}/>}
                         </button>
                     </div>
                 </div>
@@ -2398,7 +2457,7 @@ function InboxAccessState({
 
 function ConversationListSkeleton() {
     return (
-        <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+        <section data-inbox-list-column className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
             <div className="mb-4 shrink-0">
                 <Skeleton className="h-9 w-28 rounded-lg" />
                 <Skeleton className="mt-3 h-4 w-56 rounded-lg" />
@@ -2500,7 +2559,7 @@ function formatAttachmentSize(bytes: number) {
 function ChatPanelSkeleton() {
     return (
         <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
-            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-slate-100 px-3 py-2">
                 <div className="flex min-w-[110px] flex-1 items-center gap-2">
                     <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
 
@@ -2514,9 +2573,9 @@ function ChatPanelSkeleton() {
                     <Skeleton className="h-6 w-10 rounded-full" />
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-1">
-                    <Skeleton className="h-11 w-24 rounded-xl max-sm:w-11" />
+                    <Skeleton className="h-9 w-20 rounded-lg max-sm:w-9" />
                     {Array.from({length: 4}, (_, index) => (
-                        <Skeleton key={index} className="h-11 w-11 rounded-xl" />
+                        <Skeleton key={index} className="h-9 w-9 rounded-lg" />
                     ))}
                 </div>
             </div>
