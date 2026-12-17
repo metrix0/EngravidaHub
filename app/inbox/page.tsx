@@ -1477,7 +1477,7 @@ function ConversationListItem({
                 </div>
 
                 <div className="mt-0.5 flex min-h-5 min-w-0 items-center gap-2">
-                    <div title={conversation.preview} className="min-w-0 flex-1 truncate text-sm text-slate-500">
+                    <div title={conversation.preview} className="min-w-0 flex-1 truncate text-xs text-slate-500">
                         {conversation.preview}
                     </div>
                     {conversation.unread ? (
