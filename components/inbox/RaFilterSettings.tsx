@@ -231,7 +231,7 @@ export default function RaFilterSettings() {
     ];
 
     return (
-        <section className="mt-10">
+        <section id="inbox-settings-ra" className="mt-10">
             <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-xl font-bold text-slate-900">Filtro de RA</h2>
                 <button type="button" disabled={!filter || loading} onClick={() => openEditor(unitFilter)} className={primary}><Plus size={16} />Nova regra</button>

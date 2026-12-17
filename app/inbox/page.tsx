@@ -20,6 +20,7 @@ import {
     PanelRightClose,
     PanelRightOpen,
     Search,
+    Tag,
     Send,
     ArrowLeftRight,
     Smile,
@@ -28,7 +29,10 @@ import {
 } from "lucide-react";
 import {FaFacebookF, FaFacebookMessenger, FaInstagram, FaWhatsapp} from "react-icons/fa6";
 
-import {Card, Skeleton} from "@/components";
+import {Badge, Card, Skeleton} from "@/components";
+import AdvancedFilterButton from "@/components/ui/AdvancedFilterButton";
+import InboxContactTagsModal from "@/components/inbox/InboxContactTagsModal";
+import { fetchInboxTags } from "@/lib/inbox/tagsApi";
 import {InitialsAvatar} from "@/components/conversations/InitialsAvatar";
 import {openClientProfile} from "@/components/clientes/PermanentClientProfilePanel";
 import { ChatMessageList } from "@/components/conversations/ChatMessageList";
@@ -68,6 +72,7 @@ import type {
     InboxItemType,
     InboxMessage,
     InboxStatus,
+    InboxTag,
     InboxThreadDetail,
     InboxThreadListItem,
 } from "@/types/inbox";
@@ -77,10 +82,11 @@ type Conversation = InboxThreadDetail;
 const PAGE_SIZE = 50;
 const CUSTOMER_PANEL_STORAGE_KEY = "engravidahub:inbox:customer-panel-open";
 const LOAD_MORE_DISTANCE = 240;
-const INITIAL_THREAD_FILTERS: ThreadFilters = {status: "open", channel: "Instagram", search: "", unreadOnly: false};
+const INITIAL_THREAD_FILTERS: ThreadFilters = {status: "open", channel: "all", search: "", unreadOnly: false, tagId: null};
 type ThreadFilters = {
     status: InboxStatus;
-    channel: "Instagram" | "Facebook";
+    channel: "all" | "Instagram" | "Facebook";
+    tagId: string | null;
     search: string;
     unreadOnly: boolean;
 };
@@ -151,7 +157,10 @@ const scrollbarClass =
 
 export default function InboxPage() {
     const [filters, setFilters] = useState<ThreadFilters>(INITIAL_THREAD_FILTERS);
-    const {status, channel: socialChannel, search, unreadOnly} = filters;
+    const {status, channel: socialChannel, search, unreadOnly, tagId} = filters;
+    const [tagCatalog, setTagCatalog] = useState<InboxTag[]>([]);
+    const [tagCatalogError, setTagCatalogError] = useState<string | null>(null);
+    const [tagContact, setTagContact] = useState<{ id: string; name: string } | null>(null);
     const [searchDraft, setSearchDraft] = useState(search);
     const searchDraftRef = useRef(search);
     const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -227,6 +236,19 @@ export default function InboxPage() {
         !isLoadingCurrentAttendant &&
         !!currentAttendant &&
         currentAttendant.is_online;
+
+    const loadTagCatalog = useCallback(() => {
+        void fetchInboxTags().then(({ tags }) => {
+            setTagCatalog(tags);
+            setTagCatalogError(null);
+        }).catch((error: unknown) => {
+            setTagCatalogError(error instanceof Error ? error.message : "Não foi possível carregar as tags.");
+        });
+    }, []);
+
+    useEffect(() => {
+        if (canShowInbox) loadTagCatalog();
+    }, [canShowInbox, loadTagCatalog]);
 
     function changeThreadFilters(next: Partial<ThreadFilters>) {
         if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -517,6 +539,7 @@ export default function InboxPage() {
             : null,
         onThreadChange: handleRealtimeThreadChange,
         onSelectedThreadChange: loadSelectedThread,
+        onTagsChange: loadTagCatalog,
     });
 
     async function setConversationManualUnread(item: InboxThreadListItem, manuallyUnread: boolean) {
@@ -564,11 +587,10 @@ export default function InboxPage() {
         );
     }
 
-    function handleStatusChange(nextStatus: InboxStatus) {
-        if (nextStatus === status && !unreadOnly) return;
-
+    function handleApplyFilters(next: Pick<ThreadFilters, "channel" | "status" | "tagId">) {
+        if (next.status === status && next.channel === socialChannel && next.tagId === tagId) return;
         forcedSelectionRef.current = null;
-        changeThreadFilters({status: nextStatus, unreadOnly: false});
+        changeThreadFilters({ ...next, unreadOnly: next.status === status && unreadOnly });
     }
 
     function handleToggleUnread() {
@@ -992,6 +1014,8 @@ export default function InboxPage() {
         selectedThread.id === selectedId &&
         selectedThread.item_type === selectedItemType;
 
+    const taggableConversation = selectedThreadMatchesSelection ? selectedThread : selectedListThread;
+
     const displayedMessages = useMemo<InboxMessage[]>(() => {
         return [
             ...historyConversations.flatMap((item) => item.messages),
@@ -1101,12 +1125,12 @@ export default function InboxPage() {
                     <>
                         <ConversationListPanel
                             channel={socialChannel}
-                            onChannelChange={(channel) => {
-                                if (channel === socialChannel) return;
-                                changeThreadFilters({channel});
-                            }}
                             status={status}
-                            onStatusChange={handleStatusChange}
+                            tagId={tagId}
+                            tagCatalog={tagCatalog}
+                            tagCatalogError={tagCatalogError}
+                            onOpenFilters={loadTagCatalog}
+                            onApplyFilters={handleApplyFilters}
                             unreadOnly={unreadOnly}
                             onToggleUnread={handleToggleUnread}
                             queueCount={queueCount}
@@ -1154,6 +1178,10 @@ export default function InboxPage() {
                                     onConfirmSend={applyConfirmedSendResult}
                                     onFinalizeConversation={handleFinalizeConversation}
                                     onTransferConversation={() => setTransferModalOpen(true)}
+                                    canTag={Boolean(taggableConversation?.instagram_user_id)}
+                                    onOpenTags={() => {
+                                        if (taggableConversation?.instagram_user_id) setTagContact({ id: taggableConversation.instagram_user_id, name: taggableConversation.name });
+                                    }}
                                     onSchedule={() => setSchedulingPanelOpen(true)}
                                     customerPanelOpen={customerPanelOpen}
                                     onToggleCustomerPanel={toggleCustomerPanel}
@@ -1267,15 +1295,27 @@ export default function InboxPage() {
                         : null
                 }
             />
+            {tagContact && (
+                <InboxContactTagsModal
+                    key={tagContact.id}
+                    contactId={tagContact.id}
+                    contactName={tagContact.name}
+                    onClose={() => setTagContact(null)}
+                    onUpdated={() => { void loadThreads(); }}
+                />
+            )}
         </main>
     );
 }
 
 function ConversationListPanel({
                                    channel,
-                                   onChannelChange,
                                    status,
-                                   onStatusChange,
+                                   tagId,
+                                   tagCatalog,
+                                   tagCatalogError,
+                                   onOpenFilters,
+                                   onApplyFilters,
                                    unreadOnly,
                                    onToggleUnread,
                                    queueCount,
@@ -1295,10 +1335,13 @@ function ConversationListPanel({
                                    onMarkUnread,
                                    isLoading,
                                }: {
-    channel: "Instagram" | "Facebook";
-    onChannelChange: (channel: "Instagram" | "Facebook") => void;
+    channel: ThreadFilters["channel"];
     status: InboxStatus;
-    onStatusChange: (status: InboxStatus) => void;
+    tagId: string | null;
+    tagCatalog: InboxTag[];
+    tagCatalogError: string | null;
+    onOpenFilters: () => void;
+    onApplyFilters: (filters: Pick<ThreadFilters, "channel" | "status" | "tagId">) => void;
     unreadOnly: boolean;
     onToggleUnread: () => void;
     queueCount: number;
@@ -1335,10 +1378,30 @@ function ConversationListPanel({
 
     return (
         <section data-inbox-list-column className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden md:h-[calc(100%+var(--spacing)*3)] md:min-w-0">
-            <div className="mb-4 shrink-0">
+            <div className="mb-4 flex shrink-0 items-center justify-between gap-2">
                 <h1 className="text-3xl font-bold tracking-tight text-slate-950">
                     Inbox
                 </h1>
+                <AdvancedFilterButton
+                    label="Filtros"
+                    widthClassName="w-[126px]"
+                    dropdownWidthClassName="w-[250px]"
+                    onOpen={onOpenFilters}
+                    onApply={(values) => onApplyFilters({
+                        channel: values.channel?.[0] === "Instagram" ? "Instagram" : values.channel?.[0] === "Facebook" ? "Facebook" : "all",
+                        status: values.status?.[0] === "closed" ? "closed" : "open",
+                        tagId: values.tags?.[0] ?? null,
+                    })}
+                    sections={[
+                        { id: "channel", title: "Canal", multi: false, defaultValues: ["all"], values: [channel], options: [
+                            { value: "all", label: "Todos os canais" }, { value: "Instagram", label: "Instagram" }, { value: "Facebook", label: "Messenger" },
+                        ] },
+                        { id: "status", title: "Status", multi: false, defaultValues: ["open"], values: [status], options: [
+                            { value: "open", label: "Abertas" }, { value: "closed", label: "Fechadas" },
+                        ] },
+                        { id: "tags", title: "Tags", multi: false, values: tagId ? [tagId] : [], options: tagCatalog.map((tag) => ({ value: tag.id, label: tag.name })), emptyLabel: tagCatalogError ?? "Nenhuma tag cadastrada." },
+                    ]}
+                />
             </div>
 
             {/* The pull workflow remains available in code for a future return. */}
@@ -1380,33 +1443,6 @@ function ConversationListPanel({
                 </div>
             </div>
 
-            <div className="mb-3 grid h-10 shrink-0 grid-cols-2 rounded-xl border border-slate-200 bg-white p-1" aria-label="Canal">
-                <InboxStatusButton active={channel === "Instagram"} onClick={() => onChannelChange("Instagram")}>
-                    <FaInstagram size={15} aria-hidden="true" />
-                    Instagram
-                </InboxStatusButton>
-                <InboxStatusButton active={channel === "Facebook"} onClick={() => onChannelChange("Facebook")}>
-                    <FaFacebookMessenger size={15} aria-hidden="true" />
-                    Messenger
-                </InboxStatusButton>
-            </div>
-
-            <div className="mb-4 grid h-10 shrink-0 grid-cols-2 rounded-xl border border-slate-200 bg-white p-1">
-                <InboxStatusButton
-                    active={!unreadOnly && status === "open"}
-                    onClick={() => onStatusChange("open")}
-                >
-                    Abertas
-                </InboxStatusButton>
-
-                <InboxStatusButton
-                    active={!unreadOnly && status === "closed"}
-                    onClick={() => onStatusChange("closed")}
-                >
-                    Fechadas
-                </InboxStatusButton>
-            </div>
-
             <div className="mb-4 flex shrink-0 gap-3">
                 <div
                     className="flex h-11 min-w-0 flex-1 items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 shadow-sm">
@@ -1444,7 +1480,7 @@ function ConversationListPanel({
             </div>
 
             <div
-                key={`${channel}:${status}:${unreadOnly}:${search}`}
+                key={`${channel}:${status}:${unreadOnly}:${search}:${tagId ?? ""}`}
                 ref={listRef}
                 className={`min-h-0 flex-1 space-y-2 overflow-y-auto pr-1 ${scrollbarClass}`}
             >
@@ -1535,6 +1571,11 @@ function ConversationListItem({
                     </span>
                 </div>
 
+                {!!conversation.tags?.length && (
+                    <div className="mt-1 flex min-w-0 flex-wrap gap-1">
+                        {conversation.tags.map((tag) => <Badge key={tag.id} value="inbox-tag" label={tag.name} className="px-1.5! py-0.5! text-[10px]!" />)}
+                    </div>
+                )}
                 <div className="mt-0.5 flex min-h-5 min-w-0 items-center gap-2">
                     <div title={conversation.preview} className="min-w-0 flex-1 truncate text-xs text-slate-500">
                         {conversation.preview}
@@ -1587,6 +1628,8 @@ function ChatPanel({
                        onConfirmSend,
                        onFinalizeConversation,
                        onTransferConversation,
+                       canTag,
+                       onOpenTags,
                        onSchedule,
                        customerPanelOpen,
                        onToggleCustomerPanel,
@@ -1610,6 +1653,8 @@ function ChatPanel({
     onConfirmSend: (result: InboxSendResult) => Promise<void>;
     onFinalizeConversation: () => Promise<void>;
     onTransferConversation: () => void;
+    canTag: boolean;
+    onOpenTags: () => void;
     onSchedule: () => void;
     customerPanelOpen: boolean;
     onToggleCustomerPanel: () => void;
@@ -1861,6 +1906,17 @@ function ChatPanel({
                         </button>
                     )}
                     <div role="group" aria-label="Ações da conversa" className="flex shrink-0 items-center">
+                    <button
+                        type="button"
+                        disabled={!canTag}
+                        title="Tags"
+                        aria-label="Tags"
+                        onClick={onOpenTags}
+                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        <Tag size={16}/>
+                    </button>
+
                     <button
                         type="button"
                         disabled={!itemId}
@@ -2458,17 +2514,10 @@ function InboxAccessState({
 function ConversationListSkeleton() {
     return (
         <section data-inbox-list-column className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-            <div className="mb-4 shrink-0">
+            <div className="mb-4 flex shrink-0 items-center justify-between gap-2">
                 <Skeleton className="h-9 w-28 rounded-lg" />
-                <Skeleton className="mt-3 h-4 w-56 rounded-lg" />
+                <Skeleton className="h-11 w-[126px] rounded-xl" />
             </div>
-
-            <div className="mb-4 flex h-10 shrink-0 items-center gap-3 px-1">
-                <Skeleton className="h-10 w-[140px] rounded-xl" />
-                <Skeleton className="h-4 w-16 rounded-lg" />
-            </div>
-
-            <Skeleton className="mb-4 h-10 w-full shrink-0 rounded-xl" />
 
             <div className="mb-4 flex shrink-0 gap-3">
                 <Skeleton className="h-11 min-w-0 flex-1 rounded-xl" />
@@ -2574,7 +2623,7 @@ function ChatPanelSkeleton() {
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-1">
                     <Skeleton className="h-9 w-20 rounded-lg max-sm:w-9" />
-                    {Array.from({length: 4}, (_, index) => (
+                    {Array.from({length: 5}, (_, index) => (
                         <Skeleton key={index} className="h-9 w-9 rounded-lg" />
                     ))}
                 </div>
@@ -2696,31 +2745,6 @@ function CustomerPanelBodySkeleton() {
                 </div>
             </div>
         </>
-    );
-}
-
-function InboxStatusButton({
-                               active,
-                               onClick,
-                               children,
-                           }: {
-    active: boolean;
-    onClick: () => void;
-    children: React.ReactNode;
-}) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            aria-pressed={active}
-            className={`flex cursor-pointer items-center justify-center gap-2 rounded-lg text-xs font-bold transition-colors ${
-                active
-                    ? "bg-brand text-white shadow-sm"
-                    : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
-            }`}
-        >
-            {children}
-        </button>
     );
 }
 

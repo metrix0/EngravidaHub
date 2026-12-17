@@ -42,6 +42,7 @@ export function useInboxRealtime({
     selectedClientId,
     onThreadChange,
     onSelectedThreadChange,
+    onTagsChange,
 }: {
     attendantId: string | null;
     selectedItemId: string | null;
@@ -49,6 +50,7 @@ export function useInboxRealtime({
     selectedThreadId: string | null;
     selectedClientId: string | null;
     onThreadChange: () => void;
+    onTagsChange?: () => void;
     onSelectedThreadChange: (options?: { force?: boolean; cacheOnly?: boolean }) => void;
 }) {
     const notificationHandlerRef = useRef<(change: InboxChangeNotification) => void>(() => {});
@@ -286,6 +288,7 @@ export function useInboxRealtime({
 
         notificationHandlerRef.current = (change) => {
             if (disposed) return;
+            if (change.table === "inbox_tags") onTagsChange?.();
             if (isInboxOptimisticSendPending(change.thread_id) &&
                 (change.table === "thread" || change.sender_type === "attendant")) return;
             scheduleThreadRefresh();
@@ -492,6 +495,7 @@ export function useInboxRealtime({
         selectedClientId,
         onThreadChange,
         onSelectedThreadChange,
+        onTagsChange,
     ]);
 
     // Keep the authenticated notification subscription while the selection or

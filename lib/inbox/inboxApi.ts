@@ -103,8 +103,10 @@ export async function fetchInboxThreads({
     pageSize,
     channel,
     unreadOnly,
+    tagId,
 }: {
-    channel?: "Instagram" | "Facebook";
+    channel?: "all" | "Instagram" | "Facebook";
+    tagId?: string | null;
     unreadOnly?: boolean;
     status: InboxStatus;
     search: string;
@@ -116,6 +118,7 @@ export async function fetchInboxThreads({
     params.set("status", status);
     if (channel) params.set("channel", channel);
     if (unreadOnly) params.set("unread", "true");
+    if (tagId) params.set("tag_id", tagId);
     params.set("page", String(page));
     params.set("page_size", String(pageSize));
 

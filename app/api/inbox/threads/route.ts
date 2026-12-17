@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase/client";
 import type {
     InboxChannel,
     InboxStatus,
+    InboxTag,
     InboxThreadListItem,
     InboxThreadsResponse,
 } from "@/types/inbox";
@@ -14,7 +15,7 @@ import type {
 const PAGE_SIZE_DEFAULT = 10;
 const MAX_FETCH = 5000;
 type SearchPage = { ids: string[]; total: number };
-type ListWindow = { channel: "Instagram" | "Facebook"; from: number; size: number; searchPage?: SearchPage };
+type ListWindow = { channel: "all" | "Instagram" | "Facebook"; from: number; size: number; searchPage?: SearchPage };
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
@@ -37,7 +38,11 @@ export async function GET(request: Request) {
     }
 
     const channelParam = searchParams.get("channel");
-    const channel = channelParam === "Instagram" || channelParam === "Facebook" ? channelParam : null;
+    const channel = channelParam === "all" || channelParam === "Instagram" || channelParam === "Facebook" ? channelParam : null;
+    const tagId = searchParams.get("tag_id");
+    if (tagId && (!channel || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tagId))) {
+        return NextResponse.json({ error: "Tag inválida." }, { status: 400 });
+    }
     const window: ListWindow | undefined = channel ? { channel, from: (page - 1) * pageSize, size: pageSize } : undefined;
     const unreadOnly = searchParams.get("unread") === "true";
     if (unreadOnly && !window) {
@@ -45,7 +50,7 @@ export async function GET(request: Request) {
     }
 
     const term = search.replace(/[%,()*"\\]/g, " ").trim().replace(/\s+/g, " ");
-    if (window && term) {
+    if (window && (term || tagId)) {
         const { data, error } = await supabase.rpc("inbox_search_page", {
             p_channel: window.channel,
             p_closed: status === "closed",
@@ -53,6 +58,7 @@ export async function GET(request: Request) {
             p_term: term,
             p_offset: window.from,
             p_limit: window.size,
+            p_tag_id: tagId,
         });
         if (error) {
             return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
@@ -138,6 +144,7 @@ async function loadThreads(attendantId: string, window?: ListWindow, unreadOnly 
                 client_id,
                 username,
                 display_name,
+                inbox_contact_tags(tag:inbox_tags(id,name)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
                     name,
@@ -194,7 +201,7 @@ async function loadThreads(attendantId: string, window?: ListWindow, unreadOnly 
     query = unreadOnly
         ? query.or("unread_count.gt.0,manually_unread.eq.true").or("status.eq.open,latest_conversation_id.not.is.null")
         : query.eq("status", "open");
-    query = window ? query.eq("channel", window.channel) : query.eq("assigned_attendant_id", attendantId).limit(MAX_FETCH);
+    query = window ? (window.channel === "all" ? query.in("channel", ["Instagram", "Facebook"]) : query.eq("channel", window.channel)) : query.eq("assigned_attendant_id", attendantId).limit(MAX_FETCH);
     if (window && !window.searchPage) query = query.range(window.from, window.from + window.size - 1);
     if (window?.searchPage) query = query.in("id", window.searchPage.ids);
     const { data, error, count } = await query;
@@ -278,6 +285,7 @@ async function loadClosedConversations(attendantId: string, window?: ListWindow)
                 client_id,
                 username,
                 display_name,
+                inbox_contact_tags(tag:inbox_tags(id,name)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
                     name,
@@ -321,7 +329,7 @@ async function loadClosedConversations(attendantId: string, window?: ListWindow)
         .not("ended_at", "is", null)
         .order("last_message_at", { ascending: false, nullsFirst: false })
         .order("id", { ascending: false });
-    query = window ? query.eq("channel", window.channel) : query.eq("attendant_id", attendantId).limit(MAX_FETCH);
+    query = window ? (window.channel === "all" ? query.in("channel", ["Instagram", "Facebook"]) : query.eq("channel", window.channel)) : query.eq("attendant_id", attendantId).limit(MAX_FETCH);
     if (window && !window.searchPage) query = query.range(window.from, window.from + window.size - 1);
     if (window) {
         query = query.eq("latest_thread.status", "closed");
@@ -370,6 +378,7 @@ function mapOpenThread(row: any): InboxThreadListItem {
         thread_id: row.id,
         client_id: row.client_id ?? instagramUser?.client_id ?? null,
         instagram_user_id: row.instagram_user_id ?? null,
+        tags: mapTags(instagramUser?.inbox_contact_tags),
         identity_type: isSocial ? "instagram" : "client",
         instagram_username: instagramUser?.username ?? null,
         conversation_id: null,
@@ -427,6 +436,7 @@ function mapClosedConversation(row: any, unread: number, manuallyUnread = false,
         thread_id: row.thread_id ?? null,
         client_id: row.client_id ?? instagramUser?.client_id ?? null,
         instagram_user_id: row.instagram_user_id ?? null,
+        tags: mapTags(instagramUser?.inbox_contact_tags),
         identity_type: isSocial ? "instagram" : "client",
         instagram_username: instagramUser?.username ?? null,
         conversation_id: row.id,
@@ -459,6 +469,13 @@ function mapClosedConversation(row: any, unread: number, manuallyUnread = false,
         responsible: attendant?.name ?? row.attendant_chat_name ?? null,
         lastContact: formatTimeAgo(lastActivity),
     };
+}
+
+function mapTags(value: { tag: InboxTag | InboxTag[] | null }[] | null | undefined): InboxTag[] {
+    return (value ?? []).flatMap((entry) => {
+        const tag = normalizeRelation(entry.tag);
+        return tag ? [tag] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
 
 function normalizeRelation<T>(value: T | T[] | null | undefined) {

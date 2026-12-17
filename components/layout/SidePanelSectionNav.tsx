@@ -76,6 +76,18 @@ function getNavigationConfig(pathname: string): SectionNavigationConfig | null {
         };
     }
 
+    if (pathname === "/configuracoes-inbox") {
+        return {
+            key: "configuracoes-inbox",
+            parentHref: "/configuracoes-inbox",
+            sections: [
+                { id: "inbox-settings-messages", label: "Mensagens prontas" },
+                { id: "inbox-settings-ra", label: "Filtro de RA" },
+                { id: "inbox-settings-tags", label: "Tags" },
+            ],
+        };
+    }
+
     if (pathname === "/unidades") {
         return {
             key: "unidades",
@@ -90,7 +102,8 @@ function getNavigationConfig(pathname: string): SectionNavigationConfig | null {
 }
 
 function getPageScroller() {
-    return document.querySelector<HTMLElement>(".app-content > main");
+    const main = document.querySelector<HTMLElement>(".app-content > main");
+    return main?.querySelector<HTMLElement>("[data-inbox-settings-scroller]") ?? main;
 }
 
 function findHeading(root: HTMLElement, text: string) {

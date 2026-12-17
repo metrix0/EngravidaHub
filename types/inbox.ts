@@ -1,6 +1,8 @@
 // types/inbox.ts
 export type InboxStatus = "open" | "closed";
 
+export type InboxTag = { id: string; name: string };
+
 export type InboxItemType = "thread" | "conversation";
 
 export type InboxChannel = "WhatsApp" | "Instagram" | "Facebook";
@@ -20,6 +22,7 @@ export type InboxThreadListItem = {
     thread_id: string | null;
     client_id: string | null;
     instagram_user_id: string | null;
+    tags?: InboxTag[];
     identity_type: "client" | "instagram";
     instagram_username: string | null;
     conversation_id: string | null;
