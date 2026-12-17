@@ -144,7 +144,7 @@ async function loadThreads(attendantId: string, window?: ListWindow, unreadOnly 
                 client_id,
                 username,
                 display_name,
-                inbox_contact_tags(tag:inbox_tags(id,name)),
+                inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
                     name,
@@ -285,7 +285,7 @@ async function loadClosedConversations(attendantId: string, window?: ListWindow)
                 client_id,
                 username,
                 display_name,
-                inbox_contact_tags(tag:inbox_tags(id,name)),
+                inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
                     name,

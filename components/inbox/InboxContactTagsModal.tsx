@@ -5,6 +5,7 @@ import { Check, LoaderCircle, Tag } from "lucide-react";
 import { Modal, Skeleton } from "@/components";
 import { fetchInboxTags, setInboxContactTag } from "@/lib/inbox/tagsApi";
 import type { InboxTag } from "@/types/inbox";
+import { getInboxTagColor } from "@/lib/inbox/tagColors";
 
 export default function InboxContactTagsModal({ contactId, contactName, onClose, onUpdated }: {
     contactId: string;
@@ -57,7 +58,7 @@ export default function InboxContactTagsModal({ contactId, contactName, onClose,
                         return (
                             <button key={tag.id} type="button" aria-pressed={active} disabled={!!saving} onClick={() => void toggle(tag)}
                                 className={"flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm transition disabled:opacity-60 " + (active ? "border-brand bg-brand-soft text-brand" : "border-border text-slate-700 hover:bg-selection")}>
-                                <Tag size={16} className="shrink-0" />
+                                <span className="flex size-7 shrink-0 items-center justify-center rounded-md" style={getInboxTagColor(tag.color).style}><Tag size={16} /></span>
                                 <span className="min-w-0 flex-1 break-words font-semibold">{tag.name}</span>
                                 {saving === tag.id ? <LoaderCircle size={16} className="animate-spin" /> : active ? <Check size={16} /> : null}
                             </button>

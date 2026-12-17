@@ -1,7 +1,9 @@
 // types/inbox.ts
 export type InboxStatus = "open" | "closed";
 
-export type InboxTag = { id: string; name: string };
+import type { InboxTagColor } from "@/lib/inbox/tagColors";
+
+export type InboxTag = { id: string; name: string; color?: InboxTagColor };
 
 export type InboxItemType = "thread" | "conversation";
 

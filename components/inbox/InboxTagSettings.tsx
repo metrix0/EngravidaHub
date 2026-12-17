@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { LoaderCircle, PencilLine, Plus, Trash2 } from "lucide-react";
+import { LoaderCircle, PencilLine, Plus, Tag, Trash2 } from "lucide-react";
 import { Badge, DataTable, Modal, Skeleton, type DataTableColumn } from "@/components";
 import { deleteInboxTag, fetchInboxTags, saveInboxTag } from "@/lib/inbox/tagsApi";
 import type { InboxTag } from "@/types/inbox";
+import { getInboxTagColor, INBOX_TAG_COLORS, type InboxTagColor } from "@/lib/inbox/tagColors";
 
 export default function InboxTagSettings() {
     const [tags, setTags] = useState<InboxTag[]>([]);
@@ -13,6 +14,7 @@ export default function InboxTagSettings() {
     const [editing, setEditing] = useState<InboxTag | "new" | null>(null);
     const [deleting, setDeleting] = useState<InboxTag | null>(null);
     const [name, setName] = useState("");
+    const [color, setColor] = useState<InboxTagColor>("gray");
     const [saving, setSaving] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
 
@@ -29,6 +31,7 @@ export default function InboxTagSettings() {
     function openEditor(tag: InboxTag | "new") {
         setEditing(tag);
         setName(tag === "new" ? "" : tag.name);
+        setColor(tag === "new" ? "gray" : getInboxTagColor(tag.color).value);
         setFormError(null);
     }
 
@@ -37,7 +40,7 @@ export default function InboxTagSettings() {
         setSaving(true);
         setFormError(null);
         try {
-            const { tag } = await saveInboxTag(name.trim(), editing === "new" ? undefined : editing.id);
+            const { tag } = await saveInboxTag(name.trim(), editing === "new" ? undefined : editing.id, color);
             setTags((current) => [...current.filter((item) => item.id !== tag.id), tag].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")));
             setEditing(null);
         } catch (cause) {
@@ -59,7 +62,7 @@ export default function InboxTagSettings() {
     }
 
     const columns: DataTableColumn<InboxTag>[] = [
-        { id: "name", label: "Tag", width: "80%", render: (tag) => <Badge value="inbox-tag" label={tag.name} /> },
+        { id: "name", label: "Tag", width: "80%", render: (tag) => <Badge value="inbox-tag" label={tag.name} style={getInboxTagColor(tag.color).style} /> },
         { id: "actions", label: "Ações", width: "20%", align: "right", render: (tag) => (
             <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => openEditor(tag)} title="Editar tag" aria-label={"Editar " + tag.name} className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-selection"><PencilLine size={16} /></button>
@@ -72,7 +75,7 @@ export default function InboxTagSettings() {
         <section id="inbox-settings-tags" className="mt-10">
             <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="text-xl font-bold text-slate-900">Tags</h2>
+                    <h2 className="flex items-center gap-2.5 text-xl font-bold text-slate-900"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-soft text-purple"><Tag size={19} aria-hidden="true" /></span>Tags</h2>
                     <p className="mt-1 text-sm text-slate-500">Gerencie as tags compartilhadas entre os atendentes do Inbox.</p>
                 </div>
                 <button type="button" onClick={() => openEditor("new")} className="flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-brand px-4 text-sm font-bold text-white shadow-sm hover:opacity-90"><Plus size={16} />Adicionar tag</button>
@@ -89,6 +92,17 @@ export default function InboxTagSettings() {
                             <span>Nome</span>
                             <input required maxLength={40} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex.: Aguardando confirmação" className="h-11 w-full rounded-xl border border-border px-4 text-sm font-normal outline-none focus:ring-2 focus:ring-brand/30" />
                         </label>
+                        <fieldset disabled={saving} className="space-y-2">
+                            <legend className="text-sm font-semibold text-slate-700">Cor</legend>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                {INBOX_TAG_COLORS.map((option) => (
+                                    <label key={option.value} className={`flex min-h-10 cursor-pointer items-center justify-center rounded-lg border p-1.5 transition focus-within:ring-2 focus-within:ring-brand/30 ${color === option.value ? "border-brand ring-1 ring-brand" : "border-border hover:bg-selection"}`}>
+                                        <input type="radio" name="inbox-tag-color" value={option.value} checked={color === option.value} onChange={() => setColor(option.value)} className="sr-only" />
+                                        <Badge value="inbox-tag" label={option.label} style={option.style} />
+                                    </label>
+                                ))}
+                            </div>
+                        </fieldset>
                         {formError && <p role="alert" className="text-sm text-red">{formError}</p>}
                         <div className="flex justify-end gap-3">
                             <button type="button" disabled={saving} onClick={() => setEditing(null)} className="h-10 cursor-pointer rounded-xl border border-border px-4 text-sm font-semibold text-slate-700 disabled:opacity-50">Cancelar</button>

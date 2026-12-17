@@ -1,4 +1,5 @@
 import type { InboxTag } from "@/types/inbox";
+import type { InboxTagColor } from "@/lib/inbox/tagColors";
 
 async function request<T>(query = "", init?: RequestInit): Promise<T> {
     const response = await fetch("/api/inbox/tags" + query, { cache: "no-store", ...init });
@@ -14,8 +15,8 @@ function json(method: string, body: object): RequestInit {
 export function fetchInboxTags(contactId?: string) {
     return request<{ tags: InboxTag[]; assignedIds: string[] }>(contactId ? "?contact_id=" + encodeURIComponent(contactId) : "");
 }
-export function saveInboxTag(name: string, id?: string) {
-    return request<{ tag: InboxTag }>("", json(id ? "PATCH" : "POST", { id, name }));
+export function saveInboxTag(name: string, id?: string, color?: InboxTagColor) {
+    return request<{ tag: InboxTag }>("", json(id ? "PATCH" : "POST", { id, name, color }));
 }
 export function deleteInboxTag(id: string) {
     return request<{ ok: true }>("?id=" + encodeURIComponent(id), { method: "DELETE" });

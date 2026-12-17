@@ -33,6 +33,7 @@ import {Badge, Card, Skeleton} from "@/components";
 import AdvancedFilterButton from "@/components/ui/AdvancedFilterButton";
 import InboxContactTagsModal from "@/components/inbox/InboxContactTagsModal";
 import { fetchInboxTags } from "@/lib/inbox/tagsApi";
+import { getInboxTagColor } from "@/lib/inbox/tagColors";
 import {InitialsAvatar} from "@/components/conversations/InitialsAvatar";
 import {openClientProfile} from "@/components/clientes/PermanentClientProfilePanel";
 import { ChatMessageList } from "@/components/conversations/ChatMessageList";
@@ -1569,9 +1570,17 @@ function ConversationListItem({
             </span>
 
             <div className="col-span-2 min-w-0">
-                <div className="flex min-w-0 items-center gap-2">
-                    <div title={conversation.name} className="min-w-0 flex-1 truncate text-sm font-bold text-slate-950">
-                        {conversation.name}
+                <div className="flex h-5 min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <div title={conversation.name} className="min-w-0 truncate text-sm font-bold text-slate-950">
+                            {conversation.name}
+                        </div>
+                        {!!conversation.tags?.length && (
+                            <span className="flex min-w-0 max-w-[65%] shrink-0 items-center gap-1" title={conversation.tags.map((tag) => tag.name).join(", ")}>
+                                <Badge value="inbox-tag" label={conversation.tags[0].name} style={getInboxTagColor(conversation.tags[0].color).style} className="inline-block! h-4 min-w-0 truncate px-1.5! py-0! text-[10px]! leading-4!" />
+                                {conversation.tags.length > 1 && <Badge value="inbox-tag" label={`+${conversation.tags.length - 1}`} title={conversation.tags.slice(1).map((tag) => tag.name).join(", ")} className="inline-block! h-4 shrink-0 px-1! py-0! text-[10px]! leading-4!" />}
+                            </span>
+                        )}
                     </div>
                     <span
                         title={conversation.time}
@@ -1583,11 +1592,6 @@ function ConversationListItem({
                     </span>
                 </div>
 
-                {!!conversation.tags?.length && (
-                    <div className="mt-1 flex min-w-0 flex-wrap gap-1">
-                        {conversation.tags.map((tag) => <Badge key={tag.id} value="inbox-tag" label={tag.name} className="px-1.5! py-0.5! text-[10px]!" />)}
-                    </div>
-                )}
                 <div className="mt-0.5 flex min-h-5 min-w-0 items-center gap-2">
                     <div title={conversation.preview} className="min-w-0 flex-1 truncate text-xs text-slate-500">
                         {conversation.preview}

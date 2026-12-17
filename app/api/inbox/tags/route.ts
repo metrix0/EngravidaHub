@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerTabAccess } from "@/lib/auth/getServerTabAccess";
 import { getCurrentAttendantFromRequest } from "@/lib/attendants/getCurrentAttendantFromRequest";
 import { supabase } from "@/lib/supabase/client";
+import { isInboxTagColor } from "@/lib/inbox/tagColors";
 
 export const dynamic = "force-dynamic";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest) {
     if (contactId !== null && !validId(contactId)) return fail("Contato inválido.", 400);
 
     const [catalog, assignments] = await Promise.all([
-        supabase.from("inbox_tags").select("id,name").order("name").order("id"),
+        supabase.from("inbox_tags").select("id,name,color").order("name").order("id"),
         contactId ? supabase.from("inbox_contact_tags").select("tag_id").eq("instagram_user_id", contactId) : Promise.resolve(null),
     ]);
     if (catalog.error || assignments?.error) return fail("Não foi possível carregar as tags.", 500);
@@ -61,9 +62,12 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
     const denied = await allowSettings();
     if (denied) return denied;
-    const name = tagName(await parse(request));
+    const body = await parse(request);
+    const name = tagName(body);
+    const color = body.color === undefined ? "gray" : body.color;
     if (!name) return fail("Informe um nome de até 40 caracteres.", 400);
-    const { data, error } = await supabase.from("inbox_tags").insert({ name }).select("id,name").single();
+    if (!isInboxTagColor(color)) return fail("Cor da tag inválida.", 400);
+    const { data, error } = await supabase.from("inbox_tags").insert({ name, color }).select("id,name,color").single();
     return error ? writeError(error) : respond({ tag: data }, 201);
 }
 
@@ -73,7 +77,9 @@ export async function PATCH(request: NextRequest) {
     const body = await parse(request);
     const name = tagName(body);
     if (!name || !validId(body.id)) return fail("Dados da tag inválidos.", 400);
-    const { data, error } = await supabase.from("inbox_tags").update({ name }).eq("id", body.id).select("id,name").maybeSingle();
+    const color = body.color;
+    if (color !== undefined && !isInboxTagColor(color)) return fail("Cor da tag inválida.", 400);
+    const { data, error } = await supabase.from("inbox_tags").update({ name, ...(color === undefined ? {} : { color }) }).eq("id", body.id).select("id,name,color").maybeSingle();
     if (error) return writeError(error);
     return data ? respond({ tag: data }) : fail("Tag não encontrada.", 404);
 }
