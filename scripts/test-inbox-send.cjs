@@ -91,6 +91,7 @@ async function persistenceRetry(failures, social = true) {
         '@/lib/inbox/sendRequest': {},
         '@/lib/inbox/whatsappTransfer': { WHATSAPP_TRANSFER_TEMPLATE_URL: 'https://example.test/transfer' },
         '@/lib/inbox/replyWindow': load('lib/inbox/replyWindow.ts'),
+        '@/lib/zernio/messageText': load('lib/zernio/messageText.ts', { '@/lib/zernio/client': {} }),
     }, { setTimeout: callback => { callback(); } }, '\nexports.persistSentMessage = persistSentMessage;');
     const result = await route.persistSentMessage({
         thread: { id: 'thread-1', client_id: social ? null : 'client-1', instagram_user_id: social ? 'social-1' : null },
@@ -441,6 +442,7 @@ async function humanAgentSendRoute() {
             "@/lib/inbox/sendRequest": { runInboxSendRequest: async ({ execute }) => execute(async () => {}), pendingInboxSendResponse: () => nextResponse.json({}, { status: 202 }) },
             "@/lib/inbox/whatsappTransfer": { WHATSAPP_TRANSFER_TEMPLATE_URL: "https://example.test/transfer" },
             "@/lib/inbox/replyWindow": load("lib/inbox/replyWindow.ts", {}, { Date: FixedDate }),
+            "@/lib/zernio/messageText": load("lib/zernio/messageText.ts", { "@/lib/zernio/client": client }),
         }, { Date: FixedDate, console: { info() {}, error() {} } });
         const body = { text: scenario.long ? "x".repeat(2100) : "QA test", item_type: scenario.closed ? "conversation" : "thread",
             ...(scenario.attachment ? { action: "send_attachment", attachment: { path: "thread-test/qa.png", name: "qa.png", mime_type: "image/png", size: 100 } } : {}),
