@@ -442,6 +442,7 @@ async function testInboxTransfer() {
   // Preserve Meta referral details and click identifiers from the original webhook.
   const zernioParser=load('lib/importers/zernio/parseZernioWebhook.ts',{
     '@/lib/zernio/client':{zernioExternalMessageId:value=>value},
+    '@/lib/messages/instagramReel':load('lib/messages/instagramReel.ts'),
   });
   const received=zernioParser.parseZernioMessageWebhook({
     event:'message.received',id:'event-1',timestamp:'2026-10-09T12:00:00Z',

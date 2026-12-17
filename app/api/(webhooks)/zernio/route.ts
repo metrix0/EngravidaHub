@@ -10,6 +10,7 @@ import {
     type ParsedZernioMessage,
 } from "@/lib/importers/zernio/parseZernioWebhook";
 import { supabase } from "@/lib/supabase/client";
+import { validateDownloadedAttachment } from "@/lib/importers/zernio/validateAttachment";
 import { shouldHandleSocialChatbotMessage, handleSocialChatbotMessage } from "@/lib/chatbot/socialChatbot";
 import {
     getZernioWebhookSigningKey,
@@ -334,6 +335,7 @@ async function persistIncomingAttachment({
         attachment,
         channel,
     });
+    validateDownloadedAttachment(file, response.headers.get("content-type"), mimeType);
     const name = sanitizeFileName(
         attachment.name ?? defaultFileName(attachment.type, mimeType),
     );

@@ -6,6 +6,7 @@ import type { ChatbotOption } from "@/lib/chatbot/outOfHoursChatbot";
 import type { ParsedZernioMessage } from "@/lib/importers/zernio/parseZernioWebhook";
 import { getInboxReplyState } from "@/lib/inbox/replyWindow";
 import { supabase } from "@/lib/supabase/client";
+import { parseInstagramReelMessage } from "@/lib/messages/instagramReel";
 import { sendZernioInboxMessage } from "@/lib/zernio/client";
 import { socialZernioExternalMessageId, splitInstagramMessage } from "@/lib/zernio/messageText";
 
@@ -25,6 +26,8 @@ export function socialChatbotNightStart(now = new Date()): string | null {
 
 function messageText(text: string) {
     const cleaned = text.replace(/[\u{E0000}-\u{E007F}]/gu, "").trim();
+    const reel = parseInstagramReelMessage(cleaned);
+    if (reel) return reel.caption.trim();
     return /^\[(?:Mensagem do (?:Instagram|Facebook)|Imagem enviada|Vídeo enviado|Áudio enviado|Arquivo enviado)\]$/u.test(cleaned)
         || (cleaned !== text.trim() && /^(?:📷 Imagem|🎥 Vídeo|🎵 Áudio|📎 .+)$/u.test(cleaned))
         ? "" : cleaned;

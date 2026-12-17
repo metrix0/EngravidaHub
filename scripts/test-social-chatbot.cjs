@@ -33,6 +33,7 @@ const queryResponse = (data = null, error = null) => ({ data, error });
 const transport = { zernioExternalMessageId: value => "zernio:" + value };
 const splitter = load("lib/zernio/messageText.ts", { "@/lib/zernio/client": transport });
 const windowModule = load("lib/inbox/replyWindow.ts", {}, globals);
+const reelModule = load("lib/messages/instagramReel.ts", {}, globals);
 const incoming = (platform = "instagram", extra = {}) => ({
     platform, channel: platform === "instagram" ? "Instagram" : "Facebook",
     sender_type: "client", text: "Olá", sent_at: new Date(now).toISOString(),
@@ -106,6 +107,7 @@ function harness(scenario = {}) {
             return { id: "out-" + calls.sends.length, sentAt: message.sent_at };
         } },
         "@/lib/zernio/messageText": splitter,
+        "@/lib/messages/instagramReel": reelModule,
     }, globals);
     return { calls, chatbot, runtime, message, run: () => chatbot.handleSocialChatbotMessage("thread", "message", message) };
 }
@@ -127,11 +129,17 @@ async function main() {
     assert.equal(basic.chatbot.socialChatbotNightStart(new Date("2026-12-18T10:00:00Z")), null);
     for (const extra of [
         { sender_type: "attendant" }, { edit: { count: 1 } }, { text: "[Áudio enviado]" },
+        { text: "Reel do Instagram: https://www.instagram.com/reel/Example_123/" },
         { text: "[Mensagem do Instagram]" }, { text: " " }, { external_account_id: "" },
         { sent_at: "2026-12-18T00:59:59Z" }, { sent_at: "2026-12-18T01:05:00Z" },
         { sent_at: "invalid" },
     ]) assert.equal(basic.chatbot.shouldHandleSocialChatbotMessage(incoming("instagram", extra)), false);
     assert.equal(basic.chatbot.shouldHandleSocialChatbotMessage(incoming()), true);
+    const captionedReel = "See this\nReel do Instagram: https://www.instagram.com/reel/Example_123/";
+    assert.equal(basic.chatbot.shouldHandleSocialChatbotMessage(incoming("instagram", { text: captionedReel })), true);
+    const reelHarness = harness({ claims: [{ status: "ready", messages: [{ text: captionedReel }], phone: null }, { status: "skip" }] });
+    await reelHarness.run();
+    assert.equal(reelHarness.calls.process[0].message, "See this");
     for (const platform of ["instagram", "facebook"]) {
         const h = harness({ platform });
         await h.run();
@@ -273,7 +281,9 @@ async function webhooks() {
         "next/server": { NextResponse: next, after: cb => callbacks.push(cb) },
         "@/lib/importers/zernio/parseZernioWebhook": load("lib/importers/zernio/parseZernioWebhook.ts", {
             "@/lib/zernio/client": transport,
+            "@/lib/messages/instagramReel": reelModule,
         }, globals),
+        "@/lib/importers/zernio/validateAttachment": load("lib/importers/zernio/validateAttachment.ts", {}, globals),
         "@/lib/supabase/client": { supabase },
         "@/lib/zernio/client": { isZernioConfigured: () => true, getZernioWebhookSigningKey: () => "key" },
         "@/lib/chatbot/socialChatbot": {
