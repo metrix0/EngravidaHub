@@ -1471,8 +1471,13 @@ function ConversationListItem({
                 aria-label="Marcar como não lida"
                 title="Marcar como não lida"
                 onClick={onMarkUnread}
-                className="absolute right-[13px] bottom-[11px] size-5 cursor-pointer rounded-full border border-slate-400 bg-transparent opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:border-slate-600"
-            />
+                className="absolute right-[13px] bottom-[11px] flex size-5 cursor-pointer appearance-none items-center justify-center rounded-full border-0 p-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-slate-600"
+                style={{background: "transparent", boxShadow: "none"}}
+            >
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <circle cx="10" cy="10" r="9.5" fill="none" stroke="currentColor" />
+                </svg>
+            </button>
         )}
         </div>
     );
