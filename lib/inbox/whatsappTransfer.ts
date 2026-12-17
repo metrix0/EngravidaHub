@@ -7,11 +7,15 @@ const DEFAULT_WHATSAPP_NUMBER = "5511949180394";
 const WHATSAPP_TRANSFER_MESSAGES = new Map([
     ["fiv", "(4) Gostaria de agendar uma consulta."],
     ["congelamento", "(3) Gostaria de agendar uma consulta."],
+    ["lgbt", "(1) Gostaria de agendar uma consulta."],
+    ["laqueadura", "(2) Gostaria de agendar uma consulta."],
 ]);
 const WHATSAPP_TRANSFER_VARIANTS = new Map([
     ["/whatsapp_novo", ""],
     ["/whatsapp_novo_fiv", "fiv"],
     ["/whatsapp_novo_congelamento", "congelamento"],
+    ["/whatsapp_novo_lgbt", "lgbt"],
+    ["/whatsapp_novo_laqueadura", "laqueadura"],
 ]);
 export const WHATSAPP_TRANSFER_COMMANDS = [...WHATSAPP_TRANSFER_VARIANTS.keys()];
 

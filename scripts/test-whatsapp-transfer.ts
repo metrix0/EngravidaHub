@@ -21,6 +21,8 @@ const code = "1234567890abcdef";
 for (const [variant, text] of [
     ["fiv", "(4) Gostaria de agendar uma consulta."],
     ["congelamento", "(3) Gostaria de agendar uma consulta."],
+    ["lgbt", "(1) Gostaria de agendar uma consulta."],
+    ["laqueadura", "(2) Gostaria de agendar uma consulta."],
 ]) {
     const command = "/whatsapp_novo_" + variant;
     const direct = new URL(getWhatsAppTransferTemplateUrl(command)!);
