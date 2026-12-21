@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, SlidersHorizontal } from "lucide-react";
+import { Check, SlidersHorizontal, X } from "lucide-react";
 
 export type AdvancedFilterOption = {
     label: string;
@@ -40,6 +40,7 @@ export default function AdvancedFilterButton({
     onApply,
 }: AdvancedFilterButtonProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
 
     const [open, setOpen] = useState(false);
     const [draftValuesBySection, setDraftValuesBySection] = useState<
@@ -117,21 +118,35 @@ export default function AdvancedFilterButton({
 
         setDraftValuesBySection(emptyDrafts);
         setOpen(false);
+        triggerRef.current?.focus();
     }
 
     return (
         <div ref={wrapperRef} className={`relative inline-block max-w-full ${widthClassName}`}>
             <button
+                ref={triggerRef}
                 type="button"
                 onClick={handleToggleOpen}
                 aria-expanded={open}
-                className={`flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 text-sm font-semibold text-slate-600 shadow-sm transition hover:bg-selection focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 ${activeCount > 0 ? "!border-brand !bg-brand text-white" : `${open ? "!bg-slate-200 hover:!bg-selection" : ""}`}`}
+                className={`flex h-11 w-full cursor-pointer items-center justify-center rounded-xl border border-border bg-white text-sm font-semibold text-slate-600 shadow-sm transition hover:bg-selection focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 ${activeCount > 0 ? "gap-1.5 !border-brand !bg-brand pl-2 pr-7 text-white" : `gap-2 px-4 ${open ? "!bg-slate-200 hover:!bg-selection" : ""}`}`}
             >
                 <span className="flex shrink-0 items-center text-current">
                     {icon}
                 </span>
                 <span className="min-w-0 truncate">{displayLabel}</span>
             </button>
+
+            {activeCount > 0 && (
+                <button
+                    type="button"
+                    onClick={clearSelection}
+                    aria-label="Limpar filtros"
+                    title="Limpar filtros"
+                    className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                    <X size={14} aria-hidden="true" />
+                </button>
+            )}
 
             <div
                 className={`absolute right-0 z-50 mt-2 max-w-[calc(100vw-2rem)] origin-top overflow-hidden rounded-xl border border-border bg-card shadow-lg transition-all duration-150 ${dropdownWidthClassName} ${

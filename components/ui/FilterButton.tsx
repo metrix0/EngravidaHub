@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Crosshair, MapPin } from "lucide-react";
+import { Check, ChevronDown, Crosshair, MapPin, X } from "lucide-react";
 
 export type FilterOption = {
     label: string;
@@ -41,6 +41,7 @@ export default function FilterButton({
                                          withinScrollParent = false,
                                      }: FilterButtonProps) {
     const wrapperRef = useRef<HTMLDivElement | null>(null);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
     const searchInputRef = useRef<HTMLInputElement | null>(null);
 
     const isControlled = values !== undefined;
@@ -61,6 +62,7 @@ export default function FilterButton({
 
     const allApplied =
         (!explicitSelection && appliedValues.length === 0) || (!singleSelect && allOptionValues.length > 0 && appliedValues.length === allOptionValues.length);
+    const showClear = !disabled && !allApplied && (appliedValues.length > 0 || allOptionValues.length > 0);
 
     const allDraftSelected =
         !singleSelect && ((!explicitSelection && draftValues.length === 0) || (allOptionValues.length > 0 && draftValues.length === allOptionValues.length));
@@ -193,6 +195,12 @@ export default function FilterButton({
         setOpen(false);
     }
 
+    function clearSelection() {
+        updateAppliedValues(explicitSelection && !singleSelect ? allOptionValues : []);
+        setOpen(false);
+        requestAnimationFrame(() => triggerRef.current?.focus());
+    }
+
     return (
         <div ref={wrapperRef} className={`relative inline-block max-w-full ${widthClassName}`}>
             {searchable && open && !disabled ? (
@@ -212,7 +220,7 @@ export default function FilterButton({
                             if (event.key === "Enter") event.preventDefault();
                             if (event.key === "Escape") setOpen(false);
                         }}
-                        className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-400"
+                        className={`min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-400 ${showClear ? "mr-7" : ""}`}
                     />
                     <button
                         type="button"
@@ -225,6 +233,7 @@ export default function FilterButton({
                 </div>
             ) : (
             <button
+                ref={triggerRef}
                 type="button"
                 disabled={disabled}
                 onClick={handleToggleOpen}
@@ -237,7 +246,7 @@ export default function FilterButton({
                     color: "var(--color-muted)",
                 }}
             >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className={`flex min-w-0 items-center gap-2 ${showClear ? "mr-7" : ""}`}>
           {icon}
             <span className="truncate">{displayLabel}</span>
         </span>
@@ -251,6 +260,18 @@ export default function FilterButton({
                     />
                 )}
             </button>
+            )}
+
+            {showClear && (
+                <button
+                    type="button"
+                    onClick={clearSelection}
+                    aria-label={`Limpar filtro: ${label}`}
+                    title="Limpar filtro"
+                    className="absolute right-9 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-muted transition hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
+                >
+                    <X size={14} aria-hidden="true" />
+                </button>
             )}
 
             <div
