@@ -6,6 +6,7 @@ export type LeadRow = {
     origin: string;
     created_at: string;
     whatsapp_at: string | null;
+    appointment_date?: string | null;
     consultation_date: string | null;
     procedure_date: string | null;
 };
@@ -13,6 +14,7 @@ export type LeadRow = {
 export type LeadTotals = {
     leads: number;
     whatsapp: number;
+    appointment?: number;
     consultation: number;
     procedure: number;
 };
