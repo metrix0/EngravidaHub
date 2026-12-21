@@ -1932,44 +1932,46 @@ function ChatPanel({
         <Card className="flex h-full min-h-0 min-w-full snap-start flex-col overflow-hidden p-0! md:min-w-0">
             <div
                 className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-4 py-2.5">
-                <button
-                    type="button"
-                    disabled={!canOpenClientProfile}
-                    onClick={onOpenClientProfile}
-                    title={canOpenClientProfile ? `Abrir perfil de ${headerName}` : undefined}
-                    className={`flex min-w-[110px] flex-1 items-center gap-2 text-left ${
-                        canOpenClientProfile
-                            ? "cursor-pointer transition-opacity hover:opacity-80"
-                            : "cursor-default"
-                    }`}
-                >
-                    <span className="relative inline-flex w-9 shrink-0">
-                        <InitialsAvatar name={headerName}/>
-                        {headerChannel && <ChannelBadge channel={headerChannel} avatarOverlay />}
-                    </span>
-
-                    <div title={headerName} className="min-w-0 truncate text-base font-bold text-slate-950">
-                        {headerName}
-                    </div>
-                </button>
-
-                <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-                    <span
-                        className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-bold ${
-                            headerStatus === "closed"
-                                ? "bg-slate-100 text-slate-600"
-                                : "bg-green-soft text-green"
+                <div className="flex min-w-0 flex-auto items-center gap-2">
+                    <button
+                        type="button"
+                        disabled={!canOpenClientProfile}
+                        onClick={onOpenClientProfile}
+                        title={canOpenClientProfile ? `Abrir perfil de ${headerName}` : undefined}
+                        className={`flex min-w-0 items-center gap-2 text-left ${
+                            canOpenClientProfile
+                                ? "cursor-pointer transition-opacity hover:opacity-80"
+                                : "cursor-default"
                         }`}
                     >
-                        {headerStatus === "closed" ? "Fechada" : "Aberto"}
-                    </span>
-
-                    {headerTags.length > 0 && (
-                        <span className="flex min-w-0 max-w-[120px] items-center gap-1" title={headerTags.map((tag) => tag.name).join(", ")}>
-                            <Badge value="inbox-tag" label={headerTags[0].name} style={getInboxTagColor(headerTags[0].color).style} className="inline-block! min-w-0 truncate rounded-full! px-2! py-1! text-xs!" />
-                            {headerTags.length > 1 && <Badge value="inbox-tag" label={`+${headerTags.length - 1}`} className="shrink-0 rounded-full! px-1.5! py-1! text-xs!" />}
+                        <span className="relative inline-flex w-9 shrink-0">
+                            <InitialsAvatar name={headerName}/>
+                            {headerChannel && <ChannelBadge channel={headerChannel} avatarOverlay />}
                         </span>
-                    )}
+
+                        <div title={headerName} className="min-w-0 truncate text-base font-bold text-slate-950">
+                            {headerName}
+                        </div>
+                    </button>
+
+                    <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+                        <span
+                            className={`whitespace-nowrap rounded-full px-2 py-1 text-xs font-bold ${
+                                headerStatus === "closed"
+                                    ? "bg-slate-100 text-slate-600"
+                                    : "bg-green-soft text-green"
+                            }`}
+                        >
+                            {headerStatus === "closed" ? "Fechada" : "Aberto"}
+                        </span>
+
+                        {headerTags.length > 0 && (
+                            <span className="flex min-w-0 max-w-[120px] items-center gap-1" title={headerTags.map((tag) => tag.name).join(", ")}>
+                                <Badge value="inbox-tag" label={headerTags[0].name} style={getInboxTagColor(headerTags[0].color).style} className="inline-block! min-w-0 truncate rounded-full! px-2! py-1! text-xs!" />
+                                {headerTags.length > 1 && <Badge value="inbox-tag" label={`+${headerTags.length - 1}`} className="shrink-0 rounded-full! px-1.5! py-1! text-xs!" />}
+                            </span>
+                        )}
+                    </div>
                 </div>
 
                 <div className="ml-auto flex shrink-0 items-center gap-2">
