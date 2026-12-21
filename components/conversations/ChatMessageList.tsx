@@ -585,7 +585,11 @@ class ChatScrollArea extends Component<ChatScrollAreaProps, Record<string, never
 
     render() {
         return (
-            <div ref={this.props.rootRef} className={this.props.className}>
+            <div
+                ref={this.props.rootRef}
+                className={this.props.className}
+                style={this.props.historyPageCount !== undefined ? { scrollbarGutter: "stable" } : undefined}
+            >
                 {this.props.children}
                 {this.props.historyPageCount !== undefined && (
                     <div ref={this.trailingSpacerRef} aria-hidden="true" className="[overflow-anchor:none]" />
