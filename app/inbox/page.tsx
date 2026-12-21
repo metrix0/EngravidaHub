@@ -2718,29 +2718,7 @@ function CustomerPanelSkeleton() {
 function CustomerPanelBodySkeleton() {
     return (
         <>
-            <div className="mb-4">
-                <Skeleton className="mb-2.5 h-5 w-32 rounded-lg" />
-
-                <div className="rounded-2xl border border-slate-200 p-4">
-                    <div className="space-y-3">
-                        <div className="flex gap-3">
-                            <Skeleton className="h-8 w-8 shrink-0 rounded-full" />
-                            <div className="min-w-0 flex-1">
-                                <Skeleton className="h-3 w-32 rounded-lg" />
-                                <Skeleton className="mt-2 h-4 w-full rounded-lg" />
-                                <Skeleton className="mt-1 h-4 w-2/3 rounded-lg" />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="mt-4 flex gap-2">
-                        <Skeleton className="h-10 min-w-0 flex-1 rounded-xl" />
-                        <Skeleton className="h-10 w-10 rounded-xl" />
-                    </div>
-                </div>
-            </div>
-
-            <div>
+            <div className="mb-6">
                 <Skeleton className="mb-2.5 h-5 w-24 rounded-lg" />
 
                 <div className="space-y-3 rounded-2xl border border-slate-200 p-4">
@@ -2748,6 +2726,18 @@ function CustomerPanelBodySkeleton() {
                     <Skeleton className="h-4 w-11/12 rounded-lg" />
                     <Skeleton className="h-4 w-10/12 rounded-lg" />
                     <Skeleton className="h-4 w-full rounded-lg" />
+                </div>
+            </div>
+
+            <div className="mb-4">
+                <Skeleton className="mb-2.5 h-5 w-32 rounded-lg" />
+                <div className="space-y-1.5">
+                    <Skeleton className="h-11 w-full rounded-xl" />
+                    <Skeleton className="h-11 w-full rounded-xl" />
+                </div>
+                <div className="mt-2 flex gap-1.5">
+                    <Skeleton className="h-9 min-w-0 flex-1 rounded-lg" />
+                    <Skeleton className="h-9 w-9 rounded-lg" />
                 </div>
             </div>
         </>

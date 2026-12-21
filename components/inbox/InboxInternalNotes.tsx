@@ -2,20 +2,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, MessageSquarePlus, Send, X } from "lucide-react";
+import { LoaderCircle, MessageSquarePlus, Send } from "lucide-react";
 import { getInitialsAvatarColor } from "@/components/conversations/InitialsAvatar";
 import type { InboxNote } from "@/types/inbox";
 
 function NoteBubble({ note, preview = false }: { note: InboxNote; preview?: boolean }) {
     return (
-        <div className={`min-w-0 rounded-xl px-3 py-2 text-left ${getInitialsAvatarColor(note.author)}`}>
+        <div className={`min-w-0 rounded-xl text-left ${preview ? "px-3 py-2" : "px-2.5 py-1.5"} ${getInitialsAvatarColor(note.author)}`}>
             <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
                 <span className="truncate font-bold" title={note.author}>{note.author}</span>
                 {note.pending
                     ? <span role="status" className="shrink-0 text-[10px] opacity-75">Enviando...</span>
                     : <time className="shrink-0 text-[10px] opacity-75" dateTime={note.created_at}>{note.time}</time>}
             </div>
-            <p className={`mt-1 break-words whitespace-pre-wrap text-xs leading-5 ${preview ? "line-clamp-2" : ""}`}>
+            <p className={`break-words whitespace-pre-wrap text-xs ${preview ? "mt-1 line-clamp-2 leading-5" : "mt-0.5 leading-4"}`}>
                 {note.text}
             </p>
         </div>
@@ -133,7 +133,8 @@ export function InboxNotePreviews({
             </div>
             <div
                 id="inbox-floating-note-composer"
-                hidden={!composerOpen}
+                aria-hidden={!composerOpen}
+                inert={!composerOpen}
                 onKeyDown={(event) => {
                     if (event.key === "Escape") {
                         event.preventDefault();
@@ -141,25 +142,16 @@ export function InboxNotePreviews({
                         closeComposer();
                     }
                 }}
-                className="pointer-events-auto w-full shrink-0 rounded-xl border border-slate-200 bg-white p-2.5 shadow-md"
+                className={`pointer-events-auto grid w-full shrink-0 transition-[grid-template-rows,opacity,visibility] duration-200 ease-in-out motion-reduce:transition-none ${composerOpen ? "visible grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0"}`}
             >
-                <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-700">Nota interna</span>
-                    <button
-                        type="button"
-                        aria-label="Fechar editor de nota"
-                        onClick={closeComposer}
-                        className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-                    >
-                        <X size={14} />
-                    </button>
+                <div className="min-h-0 overflow-hidden">
+                    <NoteComposer
+                        compact
+                        focusRequest={visible && composerOpen ? 1 : null}
+                        onAdd={onAdd}
+                        onSent={closeComposer}
+                    />
                 </div>
-                <NoteComposer
-                    compact
-                    focusRequest={visible && composerOpen ? 1 : null}
-                    onAdd={onAdd}
-                    onSent={closeComposer}
-                />
             </div>
         </div>
     );
@@ -175,9 +167,9 @@ export function InboxInternalNotes({
     onAdd: (text: string, noteId: string) => Promise<void>;
 }) {
     return (
-        <div id="inbox-internal-notes" className="rounded-2xl border border-slate-200 p-3">
+        <div id="inbox-internal-notes">
             {notes.length > 0 ? (
-                <div className="space-y-2">
+                <div className="max-h-[min(16rem,40vh)] space-y-1.5 overflow-y-auto pr-0.5 [scrollbar-width:thin]">
                     {notes.map((note) => <NoteBubble key={note.id} note={note} />)}
                 </div>
             ) : (
@@ -251,7 +243,7 @@ function NoteComposer({
 
     return (
         <>
-            <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className={`flex items-end gap-1.5 ${compact ? "mt-1" : "mt-3"}`}>
+            <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className={`flex items-end gap-1.5 ${compact ? "mt-0" : "mt-2"}`}>
                 <textarea
                     ref={inputRef}
                     aria-label="Escrever nota interna"
@@ -265,15 +257,15 @@ function NoteComposer({
                             void submit();
                         }
                     }}
-                    rows={2}
-                    className={`min-h-10 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 outline-none placeholder:text-slate-400 focus:border-brand ${compact ? "resize-none text-xs" : "resize-y text-sm"}`}
+                    rows={1}
+                    className={`min-h-9 max-h-24 min-w-0 flex-1 resize-none overflow-y-auto rounded-lg border border-slate-200 bg-white px-2.5 py-2 outline-none [field-sizing:content] placeholder:text-slate-400 focus:border-brand ${compact ? "text-xs leading-4" : "text-sm leading-4"}`}
                 />
                 <button
                     type="submit"
                     aria-label="Enviar nota interna"
                     title="Enviar nota interna"
                     disabled={saving || !text.trim()}
-                    className={`flex shrink-0 cursor-pointer items-center justify-center rounded-xl bg-brand text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50 ${compact ? "h-9 w-9" : "h-10 w-10"}`}
+                    className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-brand text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                     {saving ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />}
                 </button>
