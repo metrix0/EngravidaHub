@@ -220,6 +220,7 @@ export default function InboxPage() {
     const [historyBefore, setHistoryBefore] = useState<string | null>(null);
     const [hasOlderConversations, setHasOlderConversations] = useState(false);
     const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+    const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
     const historyLoadedRef = useRef(false);
     const forcedSelectionRef = useRef<{
         id: string;
@@ -466,6 +467,7 @@ export default function InboxPage() {
         itemType: selectedItemType,
         reload: loadSelectedThread,
     });
+    const historyRequestRef = useRef<typeof sendSelectionRef.current | null>(null);
 
     useLayoutEffect(() => {
         sendSelectionRef.current = {
@@ -479,6 +481,7 @@ export default function InboxPage() {
         historyLoadedRef.current = false;
         setHistoryConversations([]);
         setIsLoadingHistory(false);
+        setHistoryLoadFailed(false);
         setHistoryBefore(null);
         setHasOlderConversations(false);
     }, [selectedId, selectedItemType]);
@@ -944,18 +947,23 @@ export default function InboxPage() {
         await applyConfirmedSendResult(result);
     }
 
-    async function handleLoadPreviousConversation() {
+    const handleLoadPreviousConversation = useCallback(async () => {
+        const selection = sendSelectionRef.current;
         if (
             !selectedThread ||
+            selectedThread.id !== selection.id ||
+            selectedThread.item_type !== selection.itemType ||
             !historyBefore ||
             !hasOlderConversations ||
-            isLoadingHistory
+            isLoadingHistory ||
+            historyRequestRef.current === selection
         ) {
             return;
         }
 
+        historyRequestRef.current = selection;
         setIsLoadingHistory(true);
-        const selection = sendSelectionRef.current;
+        setHistoryLoadFailed(false);
 
         try {
             const response = await fetchPreviousInboxConversation({
@@ -980,10 +988,12 @@ export default function InboxPage() {
             setHasOlderConversations(response.has_more);
         } catch (error) {
             console.error("[inbox] failed to load previous conversation", error);
+            if (selection === sendSelectionRef.current) setHistoryLoadFailed(true);
         } finally {
+            if (historyRequestRef.current === selection) historyRequestRef.current = null;
             if (selection === sendSelectionRef.current) setIsLoadingHistory(false);
         }
-    }
+    }, [selectedThread, historyBefore, hasOlderConversations, isLoadingHistory]);
 
     async function handleMoveStage(direction: "previous" | "next") {
         const threadId = selectedThread?.thread_id;
@@ -1260,6 +1270,8 @@ export default function InboxPage() {
                                     onLoadPreviousConversation={handleLoadPreviousConversation}
                                     hasOlderConversations={hasOlderConversations}
                                     isLoadingHistory={isLoadingHistory}
+                                    historyLoadFailed={historyLoadFailed}
+                                    historyPageCount={historyConversations.length}
                                     isLoading={isClientLoading}
                                     canOpenClientProfile={Boolean(selectedProfileId)}
                                     onOpenClientProfile={() => {
@@ -1707,6 +1719,8 @@ function ChatPanel({
                        onLoadPreviousConversation,
                        hasOlderConversations,
                        isLoadingHistory,
+                       historyLoadFailed,
+                       historyPageCount,
                        isLoading,
                        canOpenClientProfile,
                        onOpenClientProfile,
@@ -1740,6 +1754,8 @@ function ChatPanel({
     onLoadPreviousConversation: () => Promise<void>;
     hasOlderConversations: boolean;
     isLoadingHistory: boolean;
+    historyLoadFailed: boolean;
+    historyPageCount: number;
     isLoading: boolean;
     canOpenClientProfile: boolean;
     onOpenClientProfile: () => void;
@@ -2061,6 +2077,7 @@ function ChatPanel({
 
             {tagAssignmentError && <p role="alert" className="shrink-0 bg-red-soft px-4 py-2 text-xs text-red">{tagAssignmentError}</p>}
             <ChatMessageList
+                key={`${itemType}:${itemId}`}
                 className="min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-3 py-4"
                 transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}
                 messages={displayMessages}
@@ -2069,22 +2086,13 @@ function ChatPanel({
                 emptyMessage="Nenhuma mensagem nesta conversa."
                 scrollbarClassName={scrollbarClass}
                 onQuoteMessage={canQuote ? selectQuote : undefined}
-                topContent={
-                    hasOlderConversations ? (
-                        <div className="flex justify-center">
-                            <button
-                                type="button"
-                                onClick={() => void onLoadPreviousConversation()}
-                                disabled={isLoadingHistory}
-                                className="flex h-9 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-600 shadow-sm transition hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
-                            >
-                                {isLoadingHistory
-                                    ? "Carregando..."
-                                    : "Carregar conversa anterior"}
-                            </button>
-                        </div>
-                    ) : null
-                }
+                historyPagination={{
+                    hasMore: Boolean(conversation && hasOlderConversations),
+                    isLoading: isLoadingHistory,
+                    failed: historyLoadFailed,
+                    pageCount: historyPageCount,
+                    onLoadMore: onLoadPreviousConversation,
+                }}
             />
 
             <div className="shrink-0 border-t border-slate-100 p-2">

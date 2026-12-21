@@ -2,13 +2,15 @@
 "use client";
 
 import {
+    Component,
     useEffect,
     useMemo,
     useRef,
     useState,
     type ReactNode,
+    type RefObject,
 } from "react";
-import { Send } from "lucide-react";
+import { LoaderCircle, Send } from "lucide-react";
 
 import InboxPrewrittenMessagesController from "@/components/inbox/InboxPrewrittenMessagesController";
 import { sendInboxMessage, InboxSendUncertainError } from "@/lib/inbox/inboxApi";
@@ -29,6 +31,16 @@ const FLOATING_TICKET_LIST_CLASS =
 const FLOATING_CHAT_RAIL_STORAGE_KEY = "engravida:floating-chat-rail:v2";
 const OPEN_FLOATING_CONVERSATION_EVENT =
     "engravida:open-floating-conversation";
+const HISTORY_SCROLL_THRESHOLD = 120;
+
+type HistoryPagination = {
+    hasMore: boolean;
+    isLoading: boolean;
+    failed: boolean;
+    pageCount: number;
+    onLoadMore: () => Promise<void>;
+};
+
 type ChatMessageListProps = {
     messages: SharedChatMessage[];
     isLoading?: boolean;
@@ -37,6 +49,7 @@ type ChatMessageListProps = {
     className?: string;
     scrollbarClassName?: string;
     topContent?: ReactNode;
+    historyPagination?: HistoryPagination;
     enablePrewrittenMessages?: boolean;
     transferThreadId?: string | null;
     autoScrollToBottom?: boolean;
@@ -68,6 +81,7 @@ export function ChatMessageList({
     className = "min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-5 py-5",
     scrollbarClassName = DEFAULT_SCROLLBAR_CLASS,
     topContent,
+    historyPagination,
     enablePrewrittenMessages = true,
     transferThreadId,
     autoScrollToBottom = true,
@@ -75,6 +89,7 @@ export function ChatMessageList({
     onQuoteMessage,
 }: ChatMessageListProps) {
     const rootRef = useRef<HTMLDivElement>(null);
+    const historyTriggerRef = useRef<HTMLDivElement>(null);
     const floatingThreadIdRef = useRef<string | null>(null);
     const [floatingThreadId, setFloatingThreadId] = useState<string | null>(null);
     const [localFloatingMessages, setLocalFloatingMessages] = useState<
@@ -178,9 +193,39 @@ export function ChatMessageList({
     const groups = groupMessagesByDate(orderedMessages);
     const lastMessageId =
         orderedMessages[orderedMessages.length - 1]?.id ?? null;
+    const hasHistoryPagination = historyPagination !== undefined;
+    const hasMoreHistory = historyPagination?.hasMore ?? false;
+    const isLoadingHistory = historyPagination?.isLoading ?? false;
+    const historyLoadFailed = historyPagination?.failed ?? false;
+    const historyPageCount = historyPagination?.pageCount;
+    const onLoadMoreHistory = historyPagination?.onLoadMore;
 
     useEffect(() => {
-        if (!autoScrollToBottom || isLoading || !lastMessageId) return;
+        const root = rootRef.current;
+        const trigger = historyTriggerRef.current;
+        if (!root || !trigger || isLoading || !hasMoreHistory || isLoadingHistory || historyLoadFailed || !onLoadMoreHistory) return;
+
+        let active = true;
+        const observer = new IntersectionObserver((entries) => {
+            if (active && entries.some((entry) => entry.isIntersecting)) {
+                active = false;
+                observer.disconnect();
+                void onLoadMoreHistory();
+            }
+        }, {
+            root,
+            rootMargin: `${HISTORY_SCROLL_THRESHOLD}px 0px 0px`,
+        });
+
+        observer.observe(trigger);
+        return () => {
+            active = false;
+            observer.disconnect();
+        };
+    }, [isLoading, hasMoreHistory, isLoadingHistory, historyLoadFailed, historyPageCount, onLoadMoreHistory]);
+
+    useEffect(() => {
+        if (hasHistoryPagination || !autoScrollToBottom || isLoading || !lastMessageId) return;
 
         const frame = window.requestAnimationFrame(() => {
             const root = rootRef.current;
@@ -189,7 +234,7 @@ export function ChatMessageList({
         });
 
         return () => window.cancelAnimationFrame(frame);
-    }, [autoScrollToBottom, isLoading, lastMessageId]);
+    }, [hasHistoryPagination, autoScrollToBottom, isLoading, lastMessageId]);
 
     async function handleFloatingSend() {
         const text = messageText.trim();
@@ -291,11 +336,33 @@ export function ChatMessageList({
 
     return (
         <>
-            <div
-                ref={rootRef}
+            <ChatScrollArea
+                rootRef={rootRef}
                 className={`min-w-0 overflow-x-hidden ${className} ${scrollbarClassName}`}
+                historyPageCount={historyPageCount}
+                hasMoreHistory={hasMoreHistory}
+                autoScrollToBottom={autoScrollToBottom}
+                isLoading={isLoading}
+                lastMessageId={lastMessageId}
             >
                 {topContent ? <div className="mb-5">{topContent}</div> : null}
+                {hasMoreHistory && (
+                    <div ref={historyTriggerRef} className="flex h-8 items-center justify-center gap-2 text-xs text-slate-500">
+                        {isLoadingHistory ? (
+                            <span role="status" className="flex items-center gap-2">
+                                <LoaderCircle size={14} className="animate-spin" />
+                                Carregando conversas anteriores...
+                            </span>
+                        ) : historyLoadFailed ? (
+                            <>
+                                <span role="alert">Falha ao carregar conversas anteriores.</span>
+                                <button type="button" className="cursor-pointer font-semibold underline" onClick={() => void onLoadMoreHistory?.()}>
+                                    Tentar novamente
+                                </button>
+                            </>
+                        ) : null}
+                    </div>
+                )}
 
                 {isLoading ? (
                     skeleton ?? null
@@ -311,7 +378,7 @@ export function ChatMessageList({
 
                                 <div className="space-y-6">
                                     {group.messages.map((message) => (
-                                        <div key={message.id} className="space-y-6">
+                                        <div key={message.id} data-chat-message={message.id} className="space-y-6">
                                             {message.conversation_boundary_label ? (
                                                 <ConversationDivider
                                                     label={message.conversation_boundary_label}
@@ -330,7 +397,7 @@ export function ChatMessageList({
                         ))}
                     </div>
                 )}
-            </div>
+            </ChatScrollArea>
 
             {enablePrewrittenMessages ? (
                 <InboxPrewrittenMessagesController messageListRef={rootRef} transferThreadId={transferThreadId} />
@@ -407,6 +474,91 @@ export function ChatMessageList({
             ) : null}
         </>
     );
+}
+
+type ChatScrollAreaProps = {
+    rootRef: RefObject<HTMLDivElement | null>;
+    className: string;
+    children: ReactNode;
+    historyPageCount?: number;
+    hasMoreHistory: boolean;
+    autoScrollToBottom: boolean;
+    isLoading: boolean;
+    lastMessageId: string | null;
+};
+
+type ScrollSnapshot =
+    | { kind: "bottom" }
+    | {
+        kind: "history";
+        anchor: HTMLElement | undefined;
+        offset: number;
+        scrollTop: number;
+        scrollHeight: number;
+    };
+
+// React's snapshot lifecycle measures the visible message immediately before
+// older messages are inserted, including any scrolling during the request.
+class ChatScrollArea extends Component<ChatScrollAreaProps, Record<string, never>, ScrollSnapshot | null> {
+    componentDidMount() {
+        const { rootRef, historyPageCount, autoScrollToBottom, isLoading, lastMessageId } = this.props;
+        const root = rootRef.current;
+        if (root && historyPageCount !== undefined && autoScrollToBottom && !isLoading && lastMessageId) {
+            root.scrollTop = root.scrollHeight;
+        }
+    }
+
+    getSnapshotBeforeUpdate(previous: ChatScrollAreaProps): ScrollSnapshot | null {
+        const { rootRef, historyPageCount, hasMoreHistory, autoScrollToBottom, isLoading, lastMessageId } = this.props;
+        const root = rootRef.current;
+        if (!root || historyPageCount === undefined) return null;
+
+        const historyChanged = previous.historyPageCount !== historyPageCount ||
+            (previous.hasMoreHistory && !hasMoreHistory);
+        if (historyChanged) {
+            const rootTop = root.getBoundingClientRect().top;
+            const anchor = Array.from(root.querySelectorAll<HTMLElement>("[data-chat-message]"))
+                .find((message) => message.getBoundingClientRect().bottom > rootTop);
+
+            return {
+                kind: "history",
+                anchor,
+                offset: anchor ? anchor.getBoundingClientRect().top - rootTop : 0,
+                scrollTop: root.scrollTop,
+                scrollHeight: root.scrollHeight,
+            };
+        }
+
+        const nearBottom = root.scrollHeight - root.clientHeight - root.scrollTop <= HISTORY_SCROLL_THRESHOLD;
+        if (autoScrollToBottom && !isLoading && lastMessageId &&
+            (previous.isLoading || !previous.lastMessageId || (previous.lastMessageId !== lastMessageId && nearBottom))) {
+            return { kind: "bottom" };
+        }
+
+        return null;
+    }
+
+    componentDidUpdate(_previous: ChatScrollAreaProps, _state: Record<string, never>, snapshot: ScrollSnapshot | null) {
+        const root = this.props.rootRef.current;
+        if (!root || !snapshot) return;
+
+        if (snapshot.kind === "bottom") {
+            root.scrollTop = root.scrollHeight;
+        } else if (snapshot.anchor && root.contains(snapshot.anchor)) {
+            const offset = snapshot.anchor.getBoundingClientRect().top - root.getBoundingClientRect().top;
+            root.scrollTop += offset - snapshot.offset;
+        } else {
+            root.scrollTop = snapshot.scrollTop + root.scrollHeight - snapshot.scrollHeight;
+        }
+    }
+
+    render() {
+        return (
+            <div ref={this.props.rootRef} className={this.props.className}>
+                {this.props.children}
+            </div>
+        );
+    }
 }
 
 function readSelectedFloatingThreadId() {
