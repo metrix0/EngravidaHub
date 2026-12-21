@@ -452,6 +452,37 @@ export async function addClientNote({
     }
 }
 
+export async function deleteClientNote({
+    itemId,
+    itemType,
+    noteId,
+}: {
+    itemId: string;
+    itemType: InboxItemType;
+    noteId: string;
+}): Promise<void> {
+    const params = new URLSearchParams({ item_type: itemType, note_id: noteId });
+    const response = await fetch(`/api/inbox/threads/${encodeURIComponent(itemId)}/notes?${params}`, {
+        method: "DELETE",
+        credentials: "include",
+        signal: AbortSignal.timeout(SEND_REQUEST_TIMEOUT_MS),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok) {
+        throw new Error(result?.error ?? "Não foi possível excluir a nota.");
+    }
+
+    // A contact's notes can appear in several cached conversations.
+    for (const [key, cached] of threadDetailCache) {
+        if (!cached.item.notes.some((note) => note.id === noteId)) continue;
+        replaceCachedThread(key, {
+            ...cached,
+            item: { ...cached.item, notes: cached.item.notes.filter((note) => note.id !== noteId) },
+        });
+        threadDetailFreshUntil.delete(key);
+    }
+}
+
 function updateCachedNote(cacheKey: string, noteId: string, note: InboxNote | null) {
     const cached = threadDetailCache.get(cacheKey);
     if (!cached) return;
@@ -811,6 +842,8 @@ function mapClientNote(note: ClientNote): InboxNote {
     return {
         id: note.id,
         author: note.author_name ?? "Atendente",
+        author_id: note.author_id,
+        can_delete: true,
         time: "agora",
         text: note.text,
         created_at: note.created_at,

@@ -45,6 +45,7 @@ import { supabase } from "@/lib/supabase/client";
 
 import {
     addClientNote,
+    deleteClientNote,
     fetchInboxThread,
     fetchInboxThreads,
     updateCachedInboxContactTag,
@@ -1032,6 +1033,17 @@ export default function InboxPage() {
         }
     }
 
+    async function handleDeleteNote(noteId: string) {
+        if (!selectedId) return;
+        const itemId = selectedId;
+        const itemType = selectedItemType;
+        await deleteClientNote({ itemId, itemType, noteId });
+        const selection = sendSelectionRef.current;
+        if (selection.id === itemId && selection.itemType === itemType) {
+            void selection.reload({ cacheOnly: true });
+        }
+    }
+
     const isOpeningPage =
         canShowInbox && isLoadingThreads && threads.length === 0 && !selectedThread;
 
@@ -1276,6 +1288,7 @@ export default function InboxPage() {
                                     onToggleCustomerPanel={toggleCustomerPanel}
                                     onOpenNotes={openNotes}
                                     onAddNote={handleAddNote}
+                                    onDeleteNote={handleDeleteNote}
                                     canFinalize={
                                         selectedItemType === "thread" &&
                                         selectedThreadMatchesSelection &&
@@ -1310,6 +1323,7 @@ export default function InboxPage() {
                                         }
                                         clientId={selectedClientId}
                                         onAddNote={handleAddNote}
+                                        onDeleteNote={handleDeleteNote}
                                         noteFocusRequest={customerPanelOpen && noteFocusTarget?.id === selectedId && noteFocusTarget.type === selectedItemType ? noteFocusTarget.nonce : null}
                                         onClose={toggleCustomerPanel}
                                         canOpenClientProfile={Boolean(selectedProfileId)}
@@ -1731,6 +1745,7 @@ function ChatPanel({
                        onToggleCustomerPanel,
                        onOpenNotes,
                        onAddNote,
+                       onDeleteNote,
                        canFinalize,
                        isFinalizingConversation,
                        onLoadPreviousConversation,
@@ -1768,6 +1783,7 @@ function ChatPanel({
     onToggleCustomerPanel: () => void;
     onOpenNotes: () => void;
     onAddNote: (text: string, noteId: string) => Promise<void>;
+    onDeleteNote: (noteId: string) => Promise<void>;
     canFinalize: boolean;
     isFinalizingConversation: boolean;
     onLoadPreviousConversation: () => Promise<void>;
@@ -2136,6 +2152,7 @@ function ChatPanel({
                         visible={!customerPanelOpen}
                         onOpen={onOpenNotes}
                         onAdd={onAddNote}
+                        onDelete={onDeleteNote}
                     />
                 )}
             </div>
@@ -2364,6 +2381,7 @@ function CustomerPanel({
                            headerConversation,
                            clientId,
                            onAddNote,
+                           onDeleteNote,
                            noteFocusRequest,
                            onClose,
                            canOpenClientProfile,
@@ -2373,6 +2391,7 @@ function CustomerPanel({
     headerConversation: InboxThreadListItem | null;
     clientId: string | null;
     onAddNote: (text: string, noteId: string) => Promise<void>;
+    onDeleteNote: (noteId: string) => Promise<void>;
     noteFocusRequest: number | null;
     onClose: () => void;
     canOpenClientProfile: boolean;
@@ -2474,6 +2493,7 @@ function CustomerPanel({
                                 notes={conversation.notes}
                                 focusRequest={noteFocusRequest}
                                 onAdd={onAddNote}
+                                onDelete={onDeleteNote}
                             />
                         </PanelBlock>
                     )}
