@@ -51,6 +51,7 @@ export default function AdvancedFilterButton({
         (total, section) => total + (section.defaultValues && section.values.length === section.defaultValues.length && section.values.every((value) => section.defaultValues!.includes(value)) ? 0 : section.values.length),
         0
     );
+    const showClear = activeCount > 0;
 
     const displayLabel =
         activeCount === 0
@@ -128,25 +129,25 @@ export default function AdvancedFilterButton({
                 type="button"
                 onClick={handleToggleOpen}
                 aria-expanded={open}
-                className={`flex h-11 w-full cursor-pointer items-center justify-center rounded-xl border border-border bg-white text-sm font-semibold text-slate-600 shadow-sm transition hover:bg-selection focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 ${activeCount > 0 ? "gap-1.5 !border-brand !bg-brand pl-2 pr-7 text-white" : `gap-2 px-4 ${open ? "!bg-slate-200 hover:!bg-selection" : ""}`}`}
+                className={`flex h-11 w-full cursor-pointer items-center justify-center rounded-xl border border-border bg-white text-sm font-semibold text-slate-600 shadow-sm transition-all duration-150 ease-out hover:bg-selection focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 motion-reduce:transition-none ${showClear ? "gap-1.5 !border-brand !bg-brand pl-2 pr-7 text-white" : `gap-2 px-4 ${open ? "!bg-slate-200 hover:!bg-selection" : ""}`}`}
             >
                 <span className="flex shrink-0 items-center text-current">
                     {icon}
                 </span>
-                <span className="min-w-0 truncate">{displayLabel}</span>
+                <span key={displayLabel} className="min-w-0 truncate motion-safe:animate-[modal-fade-in_150ms_ease-out_both]">{displayLabel}</span>
             </button>
 
-            {activeCount > 0 && (
-                <button
-                    type="button"
-                    onClick={clearSelection}
-                    aria-label="Limpar filtros"
-                    title="Limpar filtros"
-                    className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                    <X size={14} aria-hidden="true" />
-                </button>
-            )}
+            <button
+                type="button"
+                onClick={clearSelection}
+                disabled={!showClear}
+                aria-hidden={!showClear}
+                aria-label="Limpar filtros"
+                title="Limpar filtros"
+                className={`absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-white transition duration-150 ease-out hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white motion-reduce:transition-none ${showClear ? "scale-100 opacity-100" : "pointer-events-none scale-75 opacity-0"}`}
+            >
+                <X size={14} aria-hidden="true" />
+            </button>
 
             <div
                 className={`absolute right-0 z-50 mt-2 max-w-[calc(100vw-2rem)] origin-top overflow-hidden rounded-xl border border-border bg-card shadow-lg transition-all duration-150 ${dropdownWidthClassName} ${
