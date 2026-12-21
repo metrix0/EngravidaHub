@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Eye, MousePointerClick, MessageCircleCheck, HelpCircle } from "lucide-react";
-import { Card, InfoTooltip, Skeleton } from "@/components";
+import { Eye, MousePointerClick, MessageCircleCheck } from "lucide-react";
+import { Card, KpiCard, Skeleton } from "@/components";
 
 type TransferRow = {
     template_command: string;
@@ -59,36 +59,19 @@ export default function WhatsAppTransferAnalytics({ query }: { query: string }) 
 
     return (
         <Card>
-            <h2 className="text-lg font-bold text-slate-900">Links de transferência para WhatsApp</h2>
-            <p className="mb-5 mt-1 text-sm text-slate-500">
-                Instagram e Messenger · dados globais por período e túnel.
-            </p>
+            <h2 className="mb-5 text-lg font-bold text-slate-900">Links de transferência para WhatsApp</h2>
             {error ? (
                 <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                     {error} <button className="ml-2 font-semibold underline" onClick={() => setAttempt(value => value + 1)}>Tentar novamente</button>
                 </div>
             ) : !totals ? <Skeleton className="h-52 w-full" /> : (
                 <>
-                    <dl className="mb-5 grid gap-4 border-y border-slate-100 py-4 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-slate-100">
-                        <div className="sm:pr-6">
-                            <dt className="flex items-center gap-2 text-xs font-medium text-slate-500"><Eye size={16} className="text-blue" /> Visualizações da página</dt>
-                            <dd className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">{format(totals.page_views)}</dd>
-                        </div>
-                        <div className="sm:px-6">
-                            <dt className="flex items-center gap-2 text-xs font-medium text-slate-500"><MousePointerClick size={16} className="text-green" /> Cliques para WhatsApp</dt>
-                            <dd className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">{format(totals.clicks)}</dd>
-                        </div>
-                        <div className="sm:pl-6">
-                            <dt className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                                <MessageCircleCheck size={16} className="text-purple" />
-                                Atribuições
-                                <InfoTooltip text="Contatos que enviaram uma mensagem com o código de transferência reconhecido pelo sistema." portal fitContent>
-                                    <HelpCircle size={13} className="text-slate-400" />
-                                </InfoTooltip>
-                            </dt>
-                            <dd className="mt-1 text-3xl font-bold tracking-tight text-slate-900 tabular-nums">{format(totals.attributions)}</dd>
-                        </div>
-                    </dl>
+                    <div className="mb-6 grid gap-5 sm:grid-cols-3">
+                        <KpiCard embedded icon={<Eye size={22} />} label="Visualizações da página" currentValue={totals.page_views} formatter={format} color="blue" />
+                        <KpiCard embedded icon={<MousePointerClick size={22} />} label="Cliques para WhatsApp" currentValue={totals.clicks} formatter={format} color="green" />
+                        <KpiCard embedded icon={<MessageCircleCheck size={22} />} label="Atribuições" currentValue={totals.attributions} formatter={format} color="purple"
+                            tooltipText="Contatos que enviaram uma mensagem com o código de transferência reconhecido pelo sistema." />
+                    </div>
                     <div className="overflow-x-auto">
                         <table className="w-full min-w-[620px] text-left text-sm">
                             <thead className="bg-slate-50 text-xs text-slate-500">
@@ -107,7 +90,7 @@ export default function WhatsAppTransferAnalytics({ query }: { query: string }) 
                             </tbody>
                         </table>
                     </div>
-                    <h3 className="mb-3 mt-5 border-t border-slate-100 pt-4 text-sm font-bold text-slate-900">Atribuições por túnel</h3>
+                    <h3 className="mb-3 mt-6 text-sm font-bold text-slate-900">Atribuições por túnel</h3>
                     <dl className="grid grid-cols-2 gap-x-6 gap-y-3 lg:grid-cols-5">
                         {[...tunnels.entries()].map(([tunnel, count]) => (
                             <div key={tunnel}>
