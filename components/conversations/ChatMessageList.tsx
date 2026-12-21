@@ -3,6 +3,7 @@
 
 import {
     Component,
+    createRef,
     useEffect,
     useMemo,
     useRef,
@@ -500,6 +501,8 @@ type ScrollSnapshot =
 // React's snapshot lifecycle measures the visible message immediately before
 // older messages are inserted, including any scrolling during the request.
 class ChatScrollArea extends Component<ChatScrollAreaProps, Record<string, never>, ScrollSnapshot | null> {
+    private trailingSpacerRef = createRef<HTMLDivElement>();
+
     componentDidMount() {
         const { rootRef, historyPageCount, autoScrollToBottom, isLoading, lastMessageId } = this.props;
         const root = rootRef.current;
@@ -538,15 +541,43 @@ class ChatScrollArea extends Component<ChatScrollAreaProps, Record<string, never
         return null;
     }
 
-    componentDidUpdate(_previous: ChatScrollAreaProps, _state: Record<string, never>, snapshot: ScrollSnapshot | null) {
+    componentDidUpdate(previous: ChatScrollAreaProps, _state: Record<string, never>, snapshot: ScrollSnapshot | null) {
         const root = this.props.rootRef.current;
-        if (!root || !snapshot) return;
+        if (!root) return;
+
+        const spacer = this.trailingSpacerRef.current;
+        if (spacer && spacer.offsetHeight > 0 && previous.lastMessageId && previous.lastMessageId !== this.props.lastMessageId) {
+            const messages = Array.from(root.querySelectorAll<HTMLElement>("[data-chat-message]"));
+            const previousLast = messages.find((message) => message.dataset.chatMessage === previous.lastMessageId);
+            const latest = messages[messages.length - 1];
+            if (previousLast && latest) {
+                const appendedHeight = latest.getBoundingClientRect().bottom - previousLast.getBoundingClientRect().bottom;
+                if (appendedHeight > 0) {
+                    spacer.style.height = `${Math.max(0, spacer.offsetHeight - appendedHeight)}px`;
+                }
+            }
+        }
+
+        if (!snapshot) return;
 
         if (snapshot.kind === "bottom") {
             root.scrollTop = root.scrollHeight;
         } else if (snapshot.anchor && root.contains(snapshot.anchor)) {
             const offset = snapshot.anchor.getBoundingClientRect().top - root.getBoundingClientRect().top;
-            root.scrollTop += offset - snapshot.offset;
+            const targetScrollTop = root.scrollTop + offset - snapshot.offset;
+            const maxScrollTop = root.scrollHeight - root.clientHeight;
+
+            // A short conversation leaves unused space below its last message.
+            // Keep that space when prepending so the browser can reach the old anchor.
+            if (spacer && targetScrollTop > maxScrollTop) {
+                const viewportBottom = root.getBoundingClientRect().top + root.clientTop + root.clientHeight;
+                const spacerBounds = spacer.getBoundingClientRect();
+                const paddingBottom = Number.parseFloat(getComputedStyle(root).paddingBottom) || 0;
+                const unusedSpace = Math.max(0, viewportBottom - spacerBounds.bottom - paddingBottom);
+                spacer.style.height = `${Math.ceil(spacerBounds.height + targetScrollTop - maxScrollTop + unusedSpace)}px`;
+            }
+
+            root.scrollTop = targetScrollTop;
         } else {
             root.scrollTop = snapshot.scrollTop + root.scrollHeight - snapshot.scrollHeight;
         }
@@ -556,6 +587,9 @@ class ChatScrollArea extends Component<ChatScrollAreaProps, Record<string, never
         return (
             <div ref={this.props.rootRef} className={this.props.className}>
                 {this.props.children}
+                {this.props.historyPageCount !== undefined && (
+                    <div ref={this.trailingSpacerRef} aria-hidden="true" className="[overflow-anchor:none]" />
+                )}
             </div>
         );
     }
