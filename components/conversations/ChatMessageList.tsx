@@ -52,6 +52,7 @@ type ChatMessageListProps = {
     topContent?: ReactNode;
     historyPagination?: HistoryPagination;
     enablePrewrittenMessages?: boolean;
+    composerContainerRef?: RefObject<HTMLDivElement | null>;
     transferThreadId?: string | null;
     autoScrollToBottom?: boolean;
     attachmentAccess?: "inbox" | "conversation";
@@ -84,6 +85,7 @@ export function ChatMessageList({
     topContent,
     historyPagination,
     enablePrewrittenMessages = true,
+    composerContainerRef,
     transferThreadId,
     autoScrollToBottom = true,
     attachmentAccess = "inbox",
@@ -401,7 +403,7 @@ export function ChatMessageList({
             </ChatScrollArea>
 
             {enablePrewrittenMessages ? (
-                <InboxPrewrittenMessagesController messageListRef={rootRef} transferThreadId={transferThreadId} />
+                <InboxPrewrittenMessagesController messageListRef={rootRef} composerContainerRef={composerContainerRef} transferThreadId={transferThreadId} />
             ) : null}
 
             {floatingThreadId ? (

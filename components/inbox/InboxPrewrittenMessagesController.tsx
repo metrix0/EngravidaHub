@@ -34,9 +34,11 @@ type MenuPosition = {
 
 export default function InboxPrewrittenMessagesController({
     messageListRef,
+    composerContainerRef,
     transferThreadId,
 }: {
     messageListRef: RefObject<HTMLDivElement | null>;
+    composerContainerRef?: RefObject<HTMLDivElement | null>;
     transferThreadId?: string | null;
 }) {
     const pathname = usePathname();
@@ -184,13 +186,15 @@ export default function InboxPrewrittenMessagesController({
         }
 
         const messageList = messageListRef.current;
-        const container = messageList?.parentElement;
+        const container = composerContainerRef ? composerContainerRef.current : messageList?.parentElement;
 
         if (!container) return;
 
         function syncComposer() {
             const textarea = container!.querySelector<HTMLTextAreaElement>(
-                'textarea[placeholder="Responder como atendente..."], textarea[placeholder="Janela de 24h encerrada"], textarea[placeholder="Janela de 7 dias encerrada"]',
+                composerContainerRef
+                    ? "textarea"
+                    : 'textarea[placeholder="Responder como atendente..."], textarea[placeholder="Janela de 24h encerrada"], textarea[placeholder="Janela de 7 dias encerrada"]',
             );
             const shortcutButton = container!.querySelector<HTMLButtonElement>(
                 'button[title="Template"], button[title="Mensagens prontas"]',
@@ -229,7 +233,7 @@ export default function InboxPrewrittenMessagesController({
         });
 
         return () => observer.disconnect();
-    }, [isInbox, messageListRef]);
+    }, [isInbox, messageListRef, composerContainerRef]);
 
     useEffect(() => {
         if (!composer) return;

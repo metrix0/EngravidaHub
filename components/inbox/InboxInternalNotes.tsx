@@ -67,7 +67,7 @@ function NoteBubble({
                     title="Excluir nota interna"
                     disabled={deleting}
                     onClick={() => void deleteNote()}
-                    className={`absolute top-1 right-1 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-0 transition group-hover/note:opacity-100 group-focus-within/note:opacity-100 focus-visible:opacity-100 hover:brightness-90 disabled:cursor-wait disabled:opacity-100 [@media(hover:none)]:opacity-100 ${getInitialsAvatarColor(note.author)}`}
+                    className={`absolute top-1 right-1 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center bg-transparent! opacity-0 transition group-hover/note:opacity-100 group-focus-within/note:opacity-100 focus-visible:opacity-100 hover:brightness-75 disabled:cursor-wait disabled:opacity-100 [@media(hover:none)]:opacity-100 ${getInitialsAvatarColor(note.author)}`}
                 >
                     {deleting ? <LoaderCircle size={13} className="animate-spin" /> : <X size={13} />}
                 </button>
