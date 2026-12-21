@@ -13,10 +13,21 @@ type AnalysisEvidence = { tunnel_attribution?: unknown; pattern_signals?: unknow
 
 export async function reconcileConversationTunnel(conversationId: string, analysis?: AnalysisEvidence) {
     const { data: conversation, error } = await supabase.from("conversations")
-        .select("tunnel,client_id,instagram_user_id,started_at,ended_at,last_message_at")
+        .select("tunnel,client_id,instagram_user_id,started_at,ended_at,last_message_at,channel")
         .eq("id", conversationId).maybeSingle();
     if (error) throw error;
     if (!conversation) return;
+
+    if (conversation.channel === "WhatsApp") {
+        const { data: transferTunnel, error: transferError } = await supabase.rpc(
+            "whatsapp_transfer_conversation_tunnel", { p_conversation_id: conversationId },
+        );
+        if (transferError) throw transferError;
+        if (typeof transferTunnel === "string" && transferTunnel) {
+            await saveTunnel(conversationId, transferTunnel, conversation.tunnel);
+            return;
+        }
+    }
 
     const { client_id, instagram_user_id } = conversation;
     const { data: referrals, error: referralError } = await supabase.from("conversation_ad_attributions")

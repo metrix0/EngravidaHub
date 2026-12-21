@@ -2,7 +2,6 @@
 export const WHATSAPP_TRANSFER_TEMPLATE_URL = "https://hub.engravida.com.br/whatsapp";
 export const WHATSAPP_TRANSFER_SHORT_CODE = /^[A-Za-z0-9_-]{16}$/;
 export const WHATSAPP_TRANSFER_PREVIEW_ORIGIN = "https://preview-engravida.vercel.app";
-export const WHATSAPP_TRANSFER_MESSAGE_PARAM = "mensagem";
 const DEFAULT_WHATSAPP_NUMBER = "5511949180394";
 const WHATSAPP_APPOINTMENT_MESSAGE = "Gostaria de agendar uma consulta.";
 const WHATSAPP_TRANSFER_VARIANTS = new Map([
@@ -11,10 +10,11 @@ const WHATSAPP_TRANSFER_VARIANTS = new Map([
     ["/whatsapp_novo_congelamento", "congelamento"],
     ["/whatsapp_novo_lgbt", "lgbt"],
     ["/whatsapp_novo_laqueadura", "laqueadura"],
+    ["/whatsapp_novo_ovodoacao", "ovodoacao"],
 ]);
 export const WHATSAPP_TRANSFER_COMMANDS = [...WHATSAPP_TRANSFER_VARIANTS.keys()];
 
-export function getWhatsAppTransferTemplateUrl(command: string, code?: string, previewToken?: string) {
+export function getWhatsAppTransferTemplateUrl(command: string, code?: string, preview = false) {
     const variant = WHATSAPP_TRANSFER_VARIANTS.get(command);
     if (variant === undefined) return null;
     // Keep the saved variants usable as direct WhatsApp links before the short-link handler is deployed.
@@ -24,12 +24,7 @@ export function getWhatsAppTransferTemplateUrl(command: string, code?: string, p
             : WHATSAPP_TRANSFER_TEMPLATE_URL;
     }
 
-    const url = variant && previewToken
-        // This existing route shape records the send independently of the host.
-        ? new URL("/api/whatsapp-transfer/" + previewToken, WHATSAPP_TRANSFER_PREVIEW_ORIGIN)
-        : new URL(WHATSAPP_TRANSFER_TEMPLATE_URL + "/" + code);
-    if (variant) url.searchParams.set(WHATSAPP_TRANSFER_MESSAGE_PARAM, variant);
-    return url.href;
+    return new URL("/whatsapp/" + code, preview ? WHATSAPP_TRANSFER_PREVIEW_ORIGIN : WHATSAPP_TRANSFER_TEMPLATE_URL).href;
 }
 
 const ZERO_WIDTH_ALPHABET = "\u200b\u200c\u200d\u2060";
@@ -53,7 +48,7 @@ export function buildWhatsAppTransferUrl(
     if (!/^[1-9]\d{9,14}$/.test(number)) throw new Error("Invalid WhatsApp destination");
     const source = channel === "Facebook" ? "Messenger" : channel === "Instagram" ? "Instagram" : null;
     const marker = source && token ? encodeWhatsAppTransferToken(token) : "";
-    const message = variant && WHATSAPP_TRANSFER_VARIANTS.has("/whatsapp_novo_" + variant)
+    const message = variant === "" || (variant && WHATSAPP_TRANSFER_VARIANTS.has("/whatsapp_novo_" + variant))
         ? WHATSAPP_APPOINTMENT_MESSAGE
         : undefined;
     const text = message

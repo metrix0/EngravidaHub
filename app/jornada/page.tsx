@@ -56,6 +56,7 @@ import { useDashboardDateFilter } from "@/components/dashboard/DashboardHeader";
 import { useAssistantPageContext } from "@/lib/ai/assistantPageContext";
 import InstagramConversationInsights from "@/components/dashboard/InstagramConversationInsights";
 import MessengerConversationInsights from "@/components/dashboard/MessengerConversationInsights";
+import WhatsAppTransferAnalytics from "@/components/dashboard/WhatsAppTransferAnalytics";
 import JourneyDeepInsights from "@/components/dashboard/JourneyDeepInsights";
 import {
     FullJourneyPipelineCard as SharedFullJourneyPipelineCard,
@@ -501,6 +502,9 @@ export default function JourneyPage() {
                     <section data-assistant-section="jornada-pipeline" className="-mx-4 mb-6 min-w-0 md:-mx-8">
                         <FullJourneyPipelineCard data={current} queryParams={pipelineParams.toString()} onSourceTooltipChange={setPipelineMethodology}
                             loading={loadingData || isRefreshing || loadedQueryKey !== currentQueryKey} error={dataError} onRetry={() => setAttempt(value => value + 1)} />
+                    </section>
+                    <section className="mb-6 min-w-0 max-w-full">
+                        <WhatsAppTransferAnalytics query={currentQueryKey} />
                     </section>
                     {isRefreshing || loadingData || loadedQueryKey !== currentQueryKey ? <JourneyBodySkeleton /> : dataError ? null : <>
 
