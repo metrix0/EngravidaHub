@@ -456,6 +456,7 @@ export default function JourneyPage() {
     }
 
     const current = loadedQueryKey === currentQueryKey ? data ?? EMPTY_DATA : EMPTY_DATA;
+    const journeyLoading = isRefreshing || loadingData || loadedQueryKey !== currentQueryKey;
 
     const resolvedRange = { start: pipelineParams.get("start_date"), end: pipelineParams.get("end_date") };
 
@@ -503,10 +504,7 @@ export default function JourneyPage() {
                         <FullJourneyPipelineCard data={current} queryParams={pipelineParams.toString()} onSourceTooltipChange={setPipelineMethodology}
                             loading={loadingData || isRefreshing || loadedQueryKey !== currentQueryKey} error={dataError} onRetry={() => setAttempt(value => value + 1)} />
                     </section>
-                    <section className="mb-6 min-w-0 max-w-full">
-                        <WhatsAppTransferAnalytics query={currentQueryKey} />
-                    </section>
-                    {isRefreshing || loadingData || loadedQueryKey !== currentQueryKey ? <JourneyBodySkeleton /> : dataError ? null : <>
+                    {journeyLoading ? <JourneyBodySkeleton /> : dataError ? null : <>
 
                         <section data-assistant-section="jornada-whatsapp" className="mb-6 min-w-0 max-w-full">
                             <WhatsappCoverageCard
@@ -546,7 +544,13 @@ export default function JourneyPage() {
                         </section>
 
                         <JourneyDeepInsights query={pipelineParams.toString()} />
+                    </>}
 
+                    <section className="mt-6 min-w-0 max-w-full">
+                        <WhatsAppTransferAnalytics query={currentQueryKey} />
+                    </section>
+
+                    {!journeyLoading && !dataError && <>
                         <section className="mt-6 min-w-0 max-w-full">
                             <InstagramConversationInsights
                                 mode="share"
