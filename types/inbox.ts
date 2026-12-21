@@ -14,6 +14,7 @@ export type InboxSenderType = "client" | "attendant" | "bot" | "system";
 export type ClientNote = {
     id: string;
     author_name: string;
+    author_id?: string | null;
     text: string;
     created_at: string;
 };
@@ -67,6 +68,9 @@ export type InboxMessage = {
 
 export type InboxNote = {
     id: string;
+    pending?: boolean;
+    author_id?: string | null;
+    can_delete?: boolean;
     author: string;
     time: string;
     text: string;

@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
             });
             if (linkError) return failure("Não foi possível gerar o link do WhatsApp.", 500);
             if (!Array.isArray(links) || !links.length) return failure("Conversa social não encontrada.", 404);
-            const linksByCommand = new Map<string, { short_code: string; token: string }>(
+            const linksByCommand = new Map<string, { short_code: string }>(
                 links.map(link => [link.template_command, link]),
             );
             const isPreview = process.env.VERCEL_ENV === "preview"
@@ -71,7 +71,7 @@ export async function GET(request: NextRequest) {
             templates = templates.map(template => {
                 const link = linksByCommand.get(template.command);
                 if (!link) return template;
-                const text = getWhatsAppTransferTemplateUrl(template.command, link.short_code, isPreview ? link.token : undefined);
+                const text = getWhatsAppTransferTemplateUrl(template.command, link.short_code, isPreview);
                 return { ...template, text: text ?? template.text };
             });
         }

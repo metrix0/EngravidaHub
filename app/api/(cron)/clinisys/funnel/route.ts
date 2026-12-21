@@ -13,27 +13,31 @@ export async function GET(request: Request) {
         const { searchParams } = new URL(request.url);
         const daysBack = boundedNumber(
             searchParams.get("daysBack"),
-            180,
+            7,
             1,
             730,
         );
         const daysForward = boundedNumber(
             searchParams.get("daysForward"),
-            365,
+            21,
             0,
             730,
         );
         const limit = boundedNumber(
             searchParams.get("limit"),
-            25_000,
+            15_000,
             1,
             50_000,
         );
         const dryRun = searchParams.get("dryRun") === "true";
+        const untilDaysAgo = searchParams.has("untilDaysAgo")
+            ? boundedNumber(searchParams.get("untilDaysAgo"), 0, 0, daysBack)
+            : undefined;
 
         const result = await syncClinisysFunnelJourney({
             daysBack,
             daysForward,
+            untilDaysAgo,
             limit,
             dryRun,
         });

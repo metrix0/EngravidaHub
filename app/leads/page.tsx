@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { UserPlus, MessageCircle, CalendarDays, HeartPulse, RefreshCw, Layers3, Eye } from "lucide-react";
+import { UserPlus, MessageCircle, CalendarDays, CalendarCheck, HeartPulse, RefreshCw, Layers3, Eye } from "lucide-react";
 
 import Card from "@/components/ui/Card";
 import { DetailsSidePanel } from "@/components/ui/DetailsSidePanel";
@@ -26,12 +26,12 @@ const formatDate = (value: string) => new Date(value + "T12:00:00-03:00").toLoca
 });
 const formatOrigin = (origin: string) => origin.replace(/^\//, "").replace(/-hub-form$/, "").replace(/-/g, " ");
 
-function OutcomeDate({ value, timestamp = false }: { value: string | null; timestamp?: boolean }) {
+function OutcomeDate({ value, timestamp = false }: { value?: string | null; timestamp?: boolean }) {
     return value ? <span className="font-medium text-green">{timestamp ? formatDateTime(value) : formatDate(value)}</span>
         : <span className="text-slate-400">—</span>;
 }
 
-function Rate({ count, total, color }: { count: number; total: number; color: "green" | "blue" | "purple" }) {
+function Rate({ count, total, color }: { count: number; total: number; color: "green" | "blue" | "orange" | "purple" }) {
     const percentage = leadConversion(count, total);
     return <div className="space-y-1.5 pr-2">
         <div className="flex items-center justify-between gap-1 text-xs">
@@ -43,21 +43,23 @@ function Rate({ count, total, color }: { count: number; total: number; color: "g
 }
 
 const leadColumns: DataTableColumn<LeadRow>[] = [
-    { id: "name", label: "Lead", width: "18%", render: (row) => row.name || "Sem nome" },
-    { id: "phone", label: "Telefone", width: "15%", render: (row) => row.phone ? "+" + row.phone : "—" },
-    { id: "origin", label: "Origem", width: "18%", render: (row) => <span title={row.origin} className="capitalize">{formatOrigin(row.origin)}</span> },
-    { id: "date", label: "Cadastro", width: "15%", render: (row) => formatDateTime(row.created_at) },
-    { id: "whatsapp", label: "WhatsApp", width: "14%", render: (row) => <OutcomeDate value={row.whatsapp_at} timestamp /> },
+    { id: "name", label: "Lead", width: "16%", render: (row) => row.name || "Sem nome" },
+    { id: "phone", label: "Telefone", width: "13%", render: (row) => row.phone ? "+" + row.phone : "—" },
+    { id: "origin", label: "Origem", width: "15%", render: (row) => <span title={row.origin} className="capitalize">{formatOrigin(row.origin)}</span> },
+    { id: "date", label: "Cadastro", width: "13%", render: (row) => formatDateTime(row.created_at) },
+    { id: "whatsapp", label: "WhatsApp", width: "13%", render: (row) => <OutcomeDate value={row.whatsapp_at} timestamp /> },
+    { id: "appointment", label: "Agendamento", width: "10%", render: (row) => <OutcomeDate value={row.appointment_date} /> },
     { id: "consultation", label: "Consulta", width: "10%", render: (row) => <OutcomeDate value={row.consultation_date} /> },
     { id: "procedure", label: "Procedimento", width: "10%", render: (row) => <OutcomeDate value={row.procedure_date} /> },
 ];
 
 const breakdownColumns: DataTableColumn<LeadBreakdown>[] = [
-    { id: "origin", label: "Origem", width: "30%", render: (row) => <div><div className="font-semibold capitalize" title={row.origin}>{formatOrigin(row.origin)}</div><div className="text-xs text-slate-500">{leadSourceLabel(row.source)}</div></div> },
+    { id: "origin", label: "Origem", width: "26%", render: (row) => <div><div className="font-semibold capitalize" title={row.origin}>{formatOrigin(row.origin)}</div><div className="text-xs text-slate-500">{leadSourceLabel(row.source)}</div></div> },
     { id: "leads", label: "Leads", width: "10%", render: (row) => formatCount(row.leads) },
-    { id: "whatsapp", label: "WhatsApp", width: "20%", render: (row) => <Rate count={row.whatsapp} total={row.leads} color="green" /> },
-    { id: "consultation", label: "Consultas", width: "20%", render: (row) => <Rate count={row.consultation} total={row.leads} color="blue" /> },
-    { id: "procedure", label: "Procedimentos", width: "20%", render: (row) => <Rate count={row.procedure} total={row.leads} color="purple" /> },
+    { id: "whatsapp", label: "WhatsApp", width: "16%", render: (row) => <Rate count={row.whatsapp} total={row.leads} color="green" /> },
+    { id: "appointment", label: "Agendamentos", width: "16%", render: (row) => row.appointment === undefined ? <span className="text-slate-400">—</span> : <Rate count={row.appointment} total={row.leads} color="orange" /> },
+    { id: "consultation", label: "Consultas", width: "16%", render: (row) => <Rate count={row.consultation} total={row.leads} color="blue" /> },
+    { id: "procedure", label: "Procedimentos", width: "16%", render: (row) => <Rate count={row.procedure} total={row.leads} color="purple" /> },
 ];
 
 function LeadsKpiSkeleton() {
@@ -189,8 +191,10 @@ export default function LeadsPage() {
     }, [period, source, origin, search, page, revision]);
 
     const totals = data?.totals;
-    const rate = (key: "whatsapp" | "consultation" | "procedure") =>
-        totals && totals.leads > 0 ? formatPercent(leadConversion(totals[key], totals.leads)) : null;
+    const rate = (key: "whatsapp" | "appointment" | "consultation" | "procedure") => {
+        const count = totals?.[key];
+        return totals && count !== undefined && totals.leads > 0 ? formatPercent(leadConversion(count, totals.leads)) : null;
+    };
     const sources = Array.from(new Set([...(data?.sources ?? []), ...(source ? [source] : [])]));
     const origins = Array.from(new Set([...(data?.origins ?? []), ...(origin ? [origin] : [])]));
     const emptyMessage = error ? "Não foi possível carregar." : "Nenhum lead encontrado neste período.";
@@ -213,10 +217,11 @@ export default function LeadsPage() {
                     <DropdownSelect icon={<Eye size={16} />} value={origin} onChange={(value) => { setOrigin(value); setPage(1); }} options={[{ value: "", label: "Todas as origens" }, ...origins.map((value) => ({ value, label: formatOrigin(value) }))]} />
                 </DashboardFilterBar>}
                 {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                    {loading ? Array.from({ length: 4 }, (_, index) => <LeadsKpiSkeleton key={index} />) : <>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+                    {loading ? Array.from({ length: 5 }, (_, index) => <LeadsKpiSkeleton key={index} />) : <>
                     <KpiCard icon={<UserPlus size={24} />} label="Leads captados" currentValue={totals?.leads ?? null} formatter={formatCount} color="brand" tooltipText="Contatos únicos por telefone, na data da primeira captação." />
                     <KpiCard icon={<MessageCircle size={24} />} label="WhatsApp" currentValue={totals?.whatsapp ?? null} formatter={formatCount} valueAddon={rate("whatsapp")} color="green" tooltipText="Ao menos uma mensagem recebida do contato após a captação; não apenas uma mensagem enviada pela clínica." />
+                    <KpiCard icon={<CalendarCheck size={24} />} label="Agendamentos" currentValue={totals?.appointment ?? null} formatter={formatCount} valueAddon={rate("appointment")} color="orange" tooltipText="Leads com ao menos um agendamento clínico criado a partir da captação, incluindo datas futuras. Cancelamentos e remarcações sem agendamento ativo são excluídos." />
                     <KpiCard icon={<CalendarDays size={24} />} label="Consultas" currentValue={totals?.consultation ?? null} formatter={formatCount} valueAddon={rate("consultation")} color="blue" tooltipText="Consultas e avaliações com status Atendido no CliniSys, a partir da data da captação." />
                     <KpiCard icon={<HeartPulse size={24} />} label="Procedimentos" currentValue={totals?.procedure ?? null} formatter={formatCount} valueAddon={rate("procedure")} color="purple" tooltipText="Procedimentos clínicos com status Atendido no CliniSys, excluindo consultas e registros administrativos." />
                     </>}

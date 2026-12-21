@@ -38,10 +38,12 @@ export async function GET(
         ? loadConversationDetail({
             conversationId: itemId,
             attendantId: attendant.id,
+            attendantName: attendant.name,
         })
         : loadThreadDetail({
             threadId: itemId,
             attendantId: attendant.id,
+            attendantName: attendant.name,
         });
 }
 
@@ -138,9 +140,11 @@ export async function PATCH(
 async function loadThreadDetail({
     threadId,
     attendantId,
+    attendantName,
 }: {
     threadId: string;
     attendantId: string;
+    attendantName: string;
 }) {
     const { data: thread, error: threadError } = await supabase
         .from("thread")
@@ -178,6 +182,7 @@ async function loadThreadDetail({
                 client_id,
                 username,
                 display_name,
+                notes,
                 inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
@@ -195,6 +200,7 @@ async function loadThreadDetail({
                     last_tunnel,
                     utm_campaign,
                     funnel_stage_id,
+                    notes,
                     funnel_stages (
                         id,
                         name,
@@ -283,7 +289,7 @@ async function loadThreadDetail({
             conversation_id: null,
             status: "open",
             messages: mappedMessages,
-            notes: mapClientNotes(getEffectiveClient(thread)?.notes),
+            notes: await mapContactNotes(thread, attendantId, attendantName),
             can_reply: replyState.canReply,
             reply_window_ends_at: replyState.windowEndsAt,
             has_older_conversations: hasOlder,
@@ -297,9 +303,11 @@ async function loadThreadDetail({
 async function loadConversationDetail({
     conversationId,
     attendantId,
+    attendantName,
 }: {
     conversationId: string;
     attendantId: string;
+    attendantName: string;
 }) {
     const { data: conversation, error: conversationError } = await supabase
         .from("conversations")
@@ -349,6 +357,7 @@ async function loadConversationDetail({
                 client_id,
                 username,
                 display_name,
+                notes,
                 inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
@@ -366,6 +375,7 @@ async function loadConversationDetail({
                     last_tunnel,
                     utm_campaign,
                     funnel_stage_id,
+                    notes,
                     funnel_stages (
                         id,
                         name,
@@ -479,9 +489,7 @@ async function loadConversationDetail({
             conversation_id: conversation.id,
             status: "closed",
             messages: mappedMessages,
-            notes: mapClientNotes(
-                getEffectiveClient(conversation)?.notes,
-            ),
+            notes: await mapContactNotes(conversation, attendantId, attendantName),
             can_reply: canReply,
             reply_window_ends_at: replyState.windowEndsAt,
             has_older_conversations: hasOlder,
@@ -905,22 +913,36 @@ function getSocialUserLabel(channel: InboxChannel) {
         : "Usuário do Instagram";
 }
 
-function mapClientNotes(value: unknown): InboxNote[] {
-    if (!Array.isArray(value)) return [];
+// Keep existing CRM notes visible alongside comments added on a social contact.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function mapContactNotes(row: any, attendantId: string, attendantName: string): Promise<InboxNote[]> {
+    const clientNotes = getEffectiveClient(row)?.notes;
+    const socialNotes = normalizeRelation(row.instagram_user)?.notes;
+    const notes: ClientNote[] = [
+        ...(Array.isArray(clientNotes) ? clientNotes : []),
+        ...(Array.isArray(socialNotes) ? socialNotes : []),
+    ];
+    let canDeleteLegacy = false;
+    if (notes.some((note) => note.author_id == null && note.author_name === attendantName)) {
+        const { count, error } = await supabase.from("attendants")
+            .select("id", { count: "exact", head: true })
+            .eq("name", attendantName);
+        canDeleteLegacy = !error && count === 1;
+    }
 
-    return (value as ClientNote[])
+    return [...new Map(notes.map((note) => [note.id, note])).values()]
         .map((note) => ({
             id: note.id,
             author: note.author_name ?? "Atendente",
+            author_id: note.author_id,
+            can_delete: note.author_id != null
+                ? note.author_id === attendantId
+                : canDeleteLegacy && note.author_name === attendantName,
             time: formatTimeAgo(note.created_at),
             text: note.text,
             created_at: note.created_at,
         }))
-        .sort(
-            (a, b) =>
-                new Date(b.created_at).getTime() -
-                new Date(a.created_at).getTime(),
-        );
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 }
 
 function getUnitName(value: unknown) {

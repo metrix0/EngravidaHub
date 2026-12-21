@@ -50,19 +50,22 @@ type JourneyClient = {
 };
 
 export async function syncClinisysFunnelJourney({
-    daysBack = 180,
-    daysForward = 365,
-    limit = 25_000,
+    daysBack = 7,
+    daysForward = 21,
+    untilDaysAgo,
+    limit = 15_000,
     dryRun = false,
 }: {
     daysBack?: number;
     daysForward?: number;
+    untilDaysAgo?: number;
     limit?: number;
     dryRun?: boolean;
 } = {}) {
     const rows = await getBigquerySchedules({
         daysBack,
         daysForward,
+        untilDaysAgo,
         limit,
         scope: "funnel",
     });
@@ -104,13 +107,30 @@ export async function syncClinisysFunnelJourney({
             dry_run: true,
             fetched: rows.length,
             eligible: deduped.length,
+            limit_reached: rows.length >= limit,
             ignored: rows.length - normalized.length,
             procedures: procedureSummary,
             ignored_procedures: ignoredSummary,
         };
     }
 
+    if (rows.length >= limit) {
+        throw new Error("CliniSys clinical query reached its limit; use a narrower date window.");
+    }
+
     const clientsByPhone = await loadClientsByPhone(deduped);
+    const missingClients = new Map<string, NormalizedJourneyEvent>();
+    for (const event of deduped) {
+        if (event.normalized_phone && !clientsByPhone.has(event.normalized_phone) && !missingClients.has(event.normalized_phone)) {
+            missingClients.set(event.normalized_phone, event);
+        }
+    }
+    for (const batch of chunk([...missingClients], 6)) {
+        const clients = await Promise.all(batch.map(async ([phone, event]) =>
+            [phone, await findOrCreateJourneyClient(event)] as const,
+        ));
+        for (const [phone, client] of clients) clientsByPhone.set(phone, client);
+    }
     const resolvedEvents: NormalizedJourneyEvent[] = [];
     let skippedMissingPhone = 0;
 
@@ -120,11 +140,8 @@ export async function syncClinisysFunnelJourney({
             continue;
         }
 
-        let client = clientsByPhone.get(event.normalized_phone) ?? null;
-        if (!client) {
-            client = await findOrCreateJourneyClient(event);
-            clientsByPhone.set(event.normalized_phone, client);
-        }
+        const client = clientsByPhone.get(event.normalized_phone);
+        if (!client) throw new Error("CliniSys client resolution failed.");
 
         resolvedEvents.push({ ...event, client_id: client.id });
     }
@@ -170,7 +187,7 @@ export async function syncClinisysFunnelJourney({
         if (error) throw error;
     }
 
-    const unitSync = await syncClientUnitsFromClinisys(
+    const unitSync = untilDaysAgo !== undefined ? { considered: 0, updated: 0 } : await syncClientUnitsFromClinisys(
         resolvedEvents.flatMap((event) =>
             event.client_id
                 ? [
@@ -498,6 +515,7 @@ async function loadJourneyEvents(clientIds: string[]) {
                             "id, client_id, scheduled_for, procedure_name, status, event_kind",
                         )
                         .in("client_id", clientBatch)
+                        .order("id")
                         .range(from, from + 999),
                 {
                     attempts: 3,

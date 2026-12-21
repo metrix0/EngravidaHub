@@ -23,11 +23,13 @@ export async function getBigquerySchedules({
                                                daysBack,
                                                limit,
                                                daysForward = 0,
+                                               untilDaysAgo,
                                                scope = "initial_evaluation",
                                            }: {
     daysBack: number;
     limit: number;
     daysForward?: number;
+    untilDaysAgo?: number;
     scope?: "initial_evaluation" | "funnel";
 }) {
     const credentials = getGoogleCredentials();
@@ -82,10 +84,10 @@ export async function getBigquerySchedules({
 
         SELECT *
         FROM schedule_source
-        WHERE DATE(agendamento_criado_em) >= DATE_SUB(
+        WHERE (DATE(agendamento_criado_em) >= DATE_SUB(
                   CURRENT_DATE('America/Sao_Paulo'),
                   INTERVAL @daysBack DAY
-              )
+              ) ${untilDaysAgo !== undefined ? "AND DATE(agendamento_criado_em) <= DATE_SUB(CURRENT_DATE('America/Sao_Paulo'), INTERVAL @untilDaysAgo DAY)" : ""})
            OR data BETWEEN
               DATE_SUB(
                   CURRENT_DATE('America/Sao_Paulo'),
@@ -104,7 +106,8 @@ export async function getBigquerySchedules({
         location: BIGQUERY_LOCATION,
         params: {
             daysBack,
-            daysForward,
+            daysForward: untilDaysAgo !== undefined ? -untilDaysAgo : daysForward,
+            ...(untilDaysAgo !== undefined ? { untilDaysAgo } : {}),
             limit,
         },
     });

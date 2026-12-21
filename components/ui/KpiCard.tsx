@@ -21,6 +21,7 @@ type KpiCardProps = {
     freeWidth?: boolean;
     projectionText?: string | null;
     valueAddon?: ReactNode;
+    embedded?: boolean;
 };
 
 const colorClasses: Record<KpiCardColor, string> = {
@@ -47,6 +48,7 @@ export default function KpiCard({
     freeWidth = false,
     projectionText = null,
     valueAddon = null,
+    embedded = false,
 }: KpiCardProps) {
     const formattedValue =
         currentValue === null
@@ -60,8 +62,9 @@ export default function KpiCard({
         positiveDirection,
     });
 
+    const Container = embedded ? "div" : Card;
     return (
-        <Card className={freeWidth ? "h-full w-max min-w-[285px]" : "h-full"}>
+        <Container className={freeWidth ? "h-full w-max min-w-[285px]" : "h-full"}>
             <div
                 className={
                     freeWidth
@@ -133,7 +136,7 @@ export default function KpiCard({
                     )}
                 </div>
             </div>
-        </Card>
+        </Container>
     );
 }
 

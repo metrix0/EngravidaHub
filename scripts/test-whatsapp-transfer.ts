@@ -19,7 +19,7 @@ assert.throws(() => encodeWhatsAppTransferToken("bad"));
 assert.throws(() => buildWhatsAppTransferUrl("bad"));
 const code = "1234567890abcdef";
 const text = "Gostaria de agendar uma consulta.";
-for (const variant of ["fiv", "congelamento", "lgbt", "laqueadura"]) {
+for (const variant of ["fiv", "congelamento", "lgbt", "laqueadura", "ovodoacao"]) {
     const command = "/whatsapp_novo_" + variant;
     const direct = new URL(getWhatsAppTransferTemplateUrl(command)!);
     assert.equal(direct.origin, "https://wa.me");
@@ -27,17 +27,19 @@ for (const variant of ["fiv", "congelamento", "lgbt", "laqueadura"]) {
     assert.equal(direct.searchParams.get("text"), text);
     const short = new URL(getWhatsAppTransferTemplateUrl(command, code)!);
     assert.equal(short.pathname, "/whatsapp/" + code);
-    assert.equal(short.searchParams.get("mensagem"), variant);
-    const preview = new URL(getWhatsAppTransferTemplateUrl(command, code, token)!);
+    assert.equal(short.search, "");
+    const preview = new URL(getWhatsAppTransferTemplateUrl(command, code, true)!);
     assert.equal(preview.origin, "https://preview-engravida.vercel.app");
-    assert.equal(preview.pathname, "/api/whatsapp-transfer/" + token);
-    assert.equal(preview.searchParams.get("mensagem"), variant);
+    assert.equal(preview.pathname, "/whatsapp/" + code);
+    assert.equal(preview.search, "");
     assert.equal(buildWhatsAppTransferUrl(number, null, undefined, variant).searchParams.get("text"), text);
     for (const channel of ["Instagram", "Facebook"]) {
         assert.equal(buildWhatsAppTransferUrl(number, channel, token, variant).searchParams.get("text"), text + encoded);
     }
 }
-assert.equal(getWhatsAppTransferTemplateUrl("/whatsapp_novo", code, token), "https://hub.engravida.com.br/whatsapp/" + code);
+assert.equal(getWhatsAppTransferTemplateUrl("/whatsapp_novo", code), "https://hub.engravida.com.br/whatsapp/" + code);
+assert.equal(getWhatsAppTransferTemplateUrl("/whatsapp_novo", code, true), "https://preview-engravida.vercel.app/whatsapp/" + code);
+assert.equal(buildWhatsAppTransferUrl(number, "Instagram", token, "").searchParams.get("text"), text + encoded);
 assert.equal(getWhatsAppTransferTemplateUrl("/whatsapp_outro", code), null);
 assert.equal(buildWhatsAppTransferUrl(number, null, undefined, "unknown").href, buildWhatsAppTransferUrl(number).href);
 console.log("PASS WhatsApp transfer: Unicode round-trip, variants, redirect, channel and fallback.");
