@@ -178,6 +178,7 @@ async function loadThreadDetail({
                 client_id,
                 username,
                 display_name,
+                notes,
                 inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
@@ -195,6 +196,7 @@ async function loadThreadDetail({
                     last_tunnel,
                     utm_campaign,
                     funnel_stage_id,
+                    notes,
                     funnel_stages (
                         id,
                         name,
@@ -283,7 +285,7 @@ async function loadThreadDetail({
             conversation_id: null,
             status: "open",
             messages: mappedMessages,
-            notes: mapClientNotes(getEffectiveClient(thread)?.notes),
+            notes: mapContactNotes(thread),
             can_reply: replyState.canReply,
             reply_window_ends_at: replyState.windowEndsAt,
             has_older_conversations: hasOlder,
@@ -349,6 +351,7 @@ async function loadConversationDetail({
                 client_id,
                 username,
                 display_name,
+                notes,
                 inbox_contact_tags(tag:inbox_tags(id,name,color)),
                 linked_client:clients!instagram_users_client_id_fkey (
                     id,
@@ -366,6 +369,7 @@ async function loadConversationDetail({
                     last_tunnel,
                     utm_campaign,
                     funnel_stage_id,
+                    notes,
                     funnel_stages (
                         id,
                         name,
@@ -479,9 +483,7 @@ async function loadConversationDetail({
             conversation_id: conversation.id,
             status: "closed",
             messages: mappedMessages,
-            notes: mapClientNotes(
-                getEffectiveClient(conversation)?.notes,
-            ),
+            notes: mapContactNotes(conversation),
             can_reply: canReply,
             reply_window_ends_at: replyState.windowEndsAt,
             has_older_conversations: hasOlder,
@@ -903,6 +905,17 @@ function getSocialUserLabel(channel: InboxChannel) {
     return channel === "Facebook"
         ? "Usuário do Facebook"
         : "Usuário do Instagram";
+}
+
+// Keep existing CRM notes visible alongside comments added on a social contact.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapContactNotes(row: any): InboxNote[] {
+    const notes = [
+        ...mapClientNotes(getEffectiveClient(row)?.notes),
+        ...mapClientNotes(normalizeRelation(row.instagram_user)?.notes),
+    ];
+    return [...new Map(notes.map((note) => [note.id, note])).values()]
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 }
 
 function mapClientNotes(value: unknown): InboxNote[] {

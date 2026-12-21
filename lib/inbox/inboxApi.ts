@@ -24,11 +24,6 @@ type AddClientNoteResponse = {
     note: ClientNote;
 };
 
-type OptimisticAddClientNoteResponse = {
-    ok: true;
-    optimistic: true;
-};
-
 type PersistedInboxMessageRow = {
     id: string;
     external_id?: string | null;
@@ -80,7 +75,7 @@ const threadDetailCache = new Map<string, InboxThreadDetailResponse>();
 const threadDetailMutationVersion = new Map<string, number>();
 const threadDetailFreshUntil = new Map<string, number>();
 const threadListCache = new Map<string, ThreadListCacheEntry>();
-const pendingNoteIdsByThread = new Map<string, Set<string>>();
+const pendingNotesByDetail = new Map<string, Map<string, InboxNote>>();
 const pendingMessageIdsByThread = new Map<string, Set<string>>();
 const recentSendsByDetail = new Map<string, Map<string, { message: InboxMessage; expiresAt: number }>>();
 
@@ -182,8 +177,7 @@ export async function fetchInboxThread(
 
     if (
         !force && cachedThread &&
-        ((cachedThreadId && hasPendingNotes(cachedThreadId)) ||
-            (cachedThreadId && hasPendingMessages(cachedThreadId)) ||
+        ((cachedThreadId && hasPendingMessages(cachedThreadId)) ||
             freshUntil > Date.now())
     ) {
         return cloneThreadResponse(cachedThread);
@@ -237,8 +231,12 @@ export async function fetchInboxThread(
         }
         if (!recentSends.size) recentSendsByDetail.delete(cacheKey);
     }
-    if (currentThread && cachedThreadId && hasPendingNotes(cachedThreadId)) {
-        threadResponse.item.notes = currentThread.item.notes;
+
+    const pendingNotes = pendingNotesByDetail.get(cacheKey);
+    if (pendingNotes?.size) {
+        const serverNoteIds = new Set(threadResponse.item.notes.map((note) => note.id));
+        threadResponse.item.notes.push(...[...pendingNotes.values()].filter((note) => !serverNoteIds.has(note.id)));
+        threadResponse.item.notes.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     }
 
     threadDetailCache.set(cacheKey, threadResponse);
@@ -386,74 +384,86 @@ export async function fetchPreviousInboxConversation({
 }
 
 export async function addClientNote({
-    threadId,
+    itemId,
+    itemType,
     text,
     authorName,
+    noteId,
 }: {
-    threadId: string;
+    itemId: string;
+    itemType: InboxItemType;
     text: string;
-    authorName?: string;
-}): Promise<AddClientNoteResponse | OptimisticAddClientNoteResponse> {
-    const normalizedText = text.trim();
-    const cachedThread = findCachedThreadByThreadId(threadId);
+    authorName: string;
+    noteId: string;
+}): Promise<InboxNote> {
+    const optimisticNote: InboxNote = {
+        id: noteId,
+        author: authorName,
+        time: "agora",
+        text: text.trim(),
+        created_at: new Date().toISOString(),
+        pending: true,
+    };
+    const cacheKey = getDetailCacheKey(itemId, itemType);
+    const selected = threadDetailCache.get(cacheKey)?.item;
+    const affectedKeys = [cacheKey];
 
-    if (!cachedThread) {
-        return persistClientNote({
-            threadId,
-            text: normalizedText,
-            authorName,
-        });
+    for (const [key, cached] of threadDetailCache) {
+        if (key === cacheKey) continue;
+        const sameContact = selected?.client_id
+            ? cached.item.client_id === selected.client_id
+            : !!selected?.instagram_user_id && cached.item.instagram_user_id === selected.instagram_user_id;
+        if (sameContact) affectedKeys.push(key);
     }
 
-    const optimisticId = createOptimisticNoteId();
-    const createdAt = new Date().toISOString();
+    for (const key of affectedKeys) {
+        const pending = pendingNotesByDetail.get(key) ?? new Map<string, InboxNote>();
+        pending.set(noteId, optimisticNote);
+        pendingNotesByDetail.set(key, pending);
+        updateCachedNote(key, noteId, optimisticNote);
+    }
 
-    const optimisticNote: InboxNote = {
-        id: optimisticId,
-        author:
-            authorName ??
-            cachedThread.item.responsible ??
-            "Atendente",
-        time: "agora",
-        text: normalizedText,
-        created_at: createdAt,
-    };
-
-    replaceCachedThread(cachedThread.cacheKey, {
-        ...cachedThread.response,
-        item: {
-            ...cachedThread.response.item,
-            notes: [optimisticNote, ...cachedThread.response.item.notes],
-        },
-    });
-
-    markNotePending(threadId, optimisticId);
-
-    void persistClientNote({
-        threadId,
-        text: normalizedText,
-        authorName,
-    })
-        .then((result) => {
-            replaceOptimisticNote(
-                threadId,
-                optimisticId,
-                mapClientNote(result.note),
-            );
-        })
-        .catch((error) => {
-            removeOptimisticNote(threadId, optimisticId);
-            console.error("[inbox] failed to persist optimistic note", error);
-        })
-        .finally(() => {
-            unmarkNotePending(threadId, optimisticId);
-            notifyThreadCacheChanged(threadId);
+    let savedNote: InboxNote | null = null;
+    try {
+        const response = await fetch(`/api/inbox/threads/${encodeURIComponent(itemId)}/notes?item_type=${itemType}`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: optimisticNote.text, note_id: noteId }),
+            signal: AbortSignal.timeout(SEND_REQUEST_TIMEOUT_MS),
         });
+        const json = await response.json();
+        if (!response.ok) throw new Error(json.error ?? "Não foi possível adicionar a nota.");
 
-    return {
-        ok: true,
-        optimistic: true,
-    };
+        savedNote = mapClientNote((json as AddClientNoteResponse).note);
+        return savedNote;
+    } catch (error) {
+        if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) {
+            throw new Error("Não foi possível confirmar a nota. Tente novamente.");
+        }
+        throw error;
+    } finally {
+        for (const key of affectedKeys) {
+            const pending = pendingNotesByDetail.get(key);
+            pending?.delete(noteId);
+            if (!pending?.size) pendingNotesByDetail.delete(key);
+            updateCachedNote(key, noteId, savedNote);
+        }
+    }
+}
+
+function updateCachedNote(cacheKey: string, noteId: string, note: InboxNote | null) {
+    const cached = threadDetailCache.get(cacheKey);
+    if (!cached) return;
+
+    const existing = cached.item.notes.find((entry) => entry.id === noteId);
+    if (existing && !existing.pending && (!note || note.pending)) return;
+
+    const notes = cached.item.notes.filter((entry) => entry.id !== noteId);
+    if (note) notes.push(note);
+    notes.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    replaceCachedThread(cacheKey, { ...cached, item: { ...cached.item, notes } });
+    threadDetailFreshUntil.delete(cacheKey);
 }
 
 export async function updateInboxThread({
@@ -506,36 +516,6 @@ export function isInboxOptimisticSendPending(
 ) {
     if (!threadId) return false;
     return (pendingMessageIdsByThread.get(threadId)?.size ?? 0) > 0;
-}
-
-async function persistClientNote({
-    threadId,
-    text,
-    authorName,
-}: {
-    threadId: string;
-    text: string;
-    authorName?: string;
-}): Promise<AddClientNoteResponse> {
-    const response = await fetch(`/api/inbox/threads/${threadId}/notes`, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-            "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-            text,
-            author_name: authorName,
-        }),
-    });
-
-    const json = await response.json();
-
-    if (!response.ok) {
-        throw new Error(json.error ?? "Failed to add note");
-    }
-
-    return json as AddClientNoteResponse;
 }
 
 function addOptimisticMessage({
@@ -837,20 +817,6 @@ function mapClientNote(note: ClientNote): InboxNote {
     };
 }
 
-function findCachedThreadByThreadId(threadId: string) {
-    for (const [cacheKey, response] of threadDetailCache.entries()) {
-        if (response.item.thread_id === threadId) {
-            return {
-                cacheKey,
-                response,
-                item: response.item,
-            };
-        }
-    }
-
-    return null;
-}
-
 function replaceCachedThread(
     cacheKey: string,
     response: InboxThreadDetailResponse,
@@ -860,63 +826,6 @@ function replaceCachedThread(
         (threadDetailMutationVersion.get(cacheKey) ?? 0) + 1,
     );
     threadDetailCache.set(cacheKey, response);
-}
-
-function replaceOptimisticNote(
-    threadId: string,
-    optimisticId: string,
-    savedNote: InboxNote,
-) {
-    const cachedThread = findCachedThreadByThreadId(threadId);
-    if (!cachedThread) return;
-
-    replaceCachedThread(cachedThread.cacheKey, {
-        ...cachedThread.response,
-        item: {
-            ...cachedThread.response.item,
-            notes: cachedThread.response.item.notes.map((note) =>
-                note.id === optimisticId ? savedNote : note,
-            ),
-        },
-    });
-}
-
-function removeOptimisticNote(threadId: string, optimisticId: string) {
-    const cachedThread = findCachedThreadByThreadId(threadId);
-    if (!cachedThread) return;
-
-    replaceCachedThread(cachedThread.cacheKey, {
-        ...cachedThread.response,
-        item: {
-            ...cachedThread.response.item,
-            notes: cachedThread.response.item.notes.filter(
-                (note) => note.id !== optimisticId,
-            ),
-        },
-    });
-}
-
-function markNotePending(threadId: string, noteId: string) {
-    const pendingIds = pendingNoteIdsByThread.get(threadId) ?? new Set<string>();
-
-    pendingIds.add(noteId);
-    pendingNoteIdsByThread.set(threadId, pendingIds);
-}
-
-function unmarkNotePending(threadId: string, noteId: string) {
-    const pendingIds = pendingNoteIdsByThread.get(threadId);
-
-    if (!pendingIds) return;
-
-    pendingIds.delete(noteId);
-
-    if (pendingIds.size === 0) {
-        pendingNoteIdsByThread.delete(threadId);
-    }
-}
-
-function hasPendingNotes(threadId: string) {
-    return (pendingNoteIdsByThread.get(threadId)?.size ?? 0) > 0;
 }
 
 function markMessagePending(threadId: string, messageId: string) {
@@ -951,13 +860,6 @@ function notifyThreadCacheChanged(threadId: string) {
             detail: { threadId },
         }),
     );
-}
-
-function createOptimisticNoteId() {
-    const randomId = globalThis.crypto?.randomUUID?.() ??
-        `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-    return `optimistic-note-${randomId}`;
 }
 
 function createOptimisticMessageId() {

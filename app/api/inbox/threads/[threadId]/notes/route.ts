@@ -7,119 +7,60 @@ import { getCurrentAttendantFromRequest } from "@/lib/attendants/getCurrentAtten
 
 export async function POST(
     request: Request,
-    { params }: { params: Promise<{ threadId: string }> }
+    { params }: { params: Promise<{ threadId: string }> },
 ) {
-    const { threadId } = await params;
-    const body = await request.json();
-
-    const text = String(body.text ?? "").trim();
-
+    const { threadId: itemId } = await params;
+    const isHistory = new URL(request.url).searchParams.get("item_type") === "conversation";
+    const body = await request.json().catch(() => null);
+    const text = typeof body?.text === "string" ? body.text.trim() : "";
     if (!text) {
-        return NextResponse.json(
-            { ok: false, error: "Note text is required" },
-            { status: 400 }
-        );
+        return NextResponse.json({ ok: false, error: "Escreva uma nota." }, { status: 400 });
     }
 
     const { attendant } = await getCurrentAttendantFromRequest();
-
     if (!attendant || !attendant.is_online) {
-        return NextResponse.json(
-            { ok: false, error: "Not allowed" },
-            { status: 403 }
-        );
+        return NextResponse.json({ ok: false, error: "Acesso não permitido." }, { status: 403 });
     }
 
-    const { data: thread, error: threadError } = await supabase
-        .from("thread")
-        .select("id, client_id, assigned_attendant_id, channel")
-        .eq("id", threadId)
+    const { data: item, error: itemError } = await supabase
+        .from(isHistory ? "conversations" : "thread")
+        .select(`id, client_id, instagram_user_id, instagram_user:instagram_users!${isHistory ? "conversations" : "thread"}_instagram_user_id_fkey(client_id)`)
+        .eq("id", itemId)
+        .or(`channel.in.(Instagram,Facebook),${isHistory ? "attendant_id" : "assigned_attendant_id"}.eq.${attendant.id}`)
         .maybeSingle();
 
-    if (threadError) {
-        return NextResponse.json(
-            { ok: false, error: threadError.message },
-            { status: 500 }
-        );
+    if (itemError) {
+        return NextResponse.json({ ok: false, error: "Não foi possível localizar a conversa." }, { status: 500 });
+    }
+    if (!item) {
+        return NextResponse.json({ ok: false, error: "Conversa não encontrada." }, { status: 404 });
+    }
+    const socialContact = Array.isArray(item.instagram_user) ? item.instagram_user[0] : item.instagram_user;
+    const clientId = item.client_id ?? socialContact?.client_id ?? null;
+    if (!clientId && !item.instagram_user_id) {
+        return NextResponse.json({ ok: false, error: "Contato não encontrado." }, { status: 422 });
     }
 
-    if (!thread) {
-        return NextResponse.json(
-            { ok: false, error: "Thread not found" },
-            { status: 404 }
-        );
+    const noteId = body?.note_id;
+    if (noteId !== undefined && (typeof noteId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(noteId))) {
+        return NextResponse.json({ ok: false, error: "Identificador de nota inválido." }, { status: 400 });
     }
-    if (!thread.client_id) {
-        return NextResponse.json(
-            {
-                ok: false,
-                error: "Instagram users do not have CRM client notes",
-            },
-            { status: 422 },
-        );
-    }
-
-    if (
-        thread.assigned_attendant_id &&
-        thread.assigned_attendant_id !== attendant.id &&
-        thread.channel !== "Instagram" && thread.channel !== "Facebook"
-    ) {
-        return NextResponse.json(
-            { ok: false, error: "Not allowed" },
-            { status: 403 }
-        );
-    }
-
-    const { data: client, error: clientError } = await supabase
-        .from("clients")
-        .select("id, notes")
-        .eq("id", thread.client_id)
-        .maybeSingle();
-
-    if (clientError) {
-        return NextResponse.json(
-            { ok: false, error: clientError.message },
-            { status: 500 }
-        );
-    }
-
-    if (!client) {
-        return NextResponse.json(
-            { ok: false, error: "Client not found" },
-            { status: 404 }
-        );
-    }
-
-    const currentNotes = Array.isArray(client.notes)
-        ? (client.notes as ClientNote[])
-        : [];
-
     const note: ClientNote = {
-        id: crypto.randomUUID(),
+        id: noteId ?? crypto.randomUUID(),
         author_name: attendant.name,
         text,
         created_at: new Date().toISOString(),
     };
 
-    const nextNotes = [note, ...currentNotes];
-
-    const { error: updateError } = await supabase
-        .from("clients")
-        .update({
-            notes: nextNotes,
-            updated_at: new Date().toISOString(),
-        })
-        .eq("id", client.id);
-
-    if (updateError) {
-        return NextResponse.json(
-            { ok: false, error: updateError.message },
-            { status: 500 }
-        );
+    const { data: saved, error } = await supabase.rpc("append_inbox_contact_note", {
+        p_client_id: clientId,
+        p_instagram_user_id: clientId ? null : item.instagram_user_id,
+        p_note: note,
+    });
+    if (error || !saved) {
+        console.error("[inbox] failed to save comment", error);
+        return NextResponse.json({ ok: false, error: "Não foi possível adicionar a nota." }, { status: 500 });
     }
 
-    return NextResponse.json({
-        ok: true,
-        note,
-    });
+    return NextResponse.json({ ok: true, note });
 }

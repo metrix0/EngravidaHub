@@ -67,6 +67,7 @@ export type InboxMessage = {
 
 export type InboxNote = {
     id: string;
+    pending?: boolean;
     author: string;
     time: string;
     text: string;

@@ -16,6 +16,7 @@ import {
     LoaderCircle,
     Mail,
     MessagesSquare,
+    MessageSquarePlus,
     Paperclip, Pin,
     PanelRightClose,
     PanelRightOpen,
@@ -31,6 +32,7 @@ import {FaFacebookF, FaFacebookMessenger, FaInstagram, FaWhatsapp} from "react-i
 import {Badge, Card, Skeleton} from "@/components";
 import AdvancedFilterButton from "@/components/ui/AdvancedFilterButton";
 import InboxContactTagsDropdown from "@/components/inbox/InboxContactTagsDropdown";
+import { InboxInternalNotes, InboxNotePreviews } from "@/components/inbox/InboxInternalNotes";
 import { fetchInboxTags, setInboxContactTag } from "@/lib/inbox/tagsApi";
 import { applyInboxTagChanges, type InboxTagChange } from "@/lib/inbox/tagAssignments";
 import { getInboxTagColor } from "@/lib/inbox/tagColors";
@@ -186,6 +188,7 @@ export default function InboxPage() {
     const [selectedThread, setSelectedThread] = useState<InboxThreadDetail | null>(null);
     const [schedulingPanelOpen, setSchedulingPanelOpen] = useState(false);
     const [customerPanelOpen, setCustomerPanelOpen] = useState(false);
+    const [noteFocusTarget, setNoteFocusTarget] = useState<{ id: string; type: InboxItemType; nonce: number } | null>(null);
 
     useEffect(() => {
         try {
@@ -193,12 +196,22 @@ export default function InboxPage() {
         } catch { /* Storage may be unavailable. Keep the default. */ }
     }, []);
 
-    function toggleCustomerPanel() {
-        const next = !customerPanelOpen;
+    function setCustomerPanel(next: boolean) {
         setCustomerPanelOpen(next);
         try {
             window.localStorage.setItem(CUSTOMER_PANEL_STORAGE_KEY, String(next));
         } catch { /* The toggle still works for this session. */ }
+    }
+
+    function toggleCustomerPanel() {
+        setNoteFocusTarget(null);
+        setCustomerPanel(!customerPanelOpen);
+    }
+
+    function openNotes() {
+        if (!selectedId) return;
+        setCustomerPanel(true);
+        setNoteFocusTarget({ id: selectedId, type: selectedItemType, nonce: Date.now() });
     }
     const [transferModalOpen, setTransferModalOpen] = useState(false);
 
@@ -1007,16 +1020,30 @@ export default function InboxPage() {
         await Promise.all([loadThreads(), loadSelectedThread()]);
     }
 
-    async function handleAddNote(text: string) {
-        const threadId = selectedThread?.thread_id;
-        if (!threadId || !text.trim()) return;
+    async function handleAddNote(text: string, noteId: string) {
+        if (!selectedId || !text.trim()) return;
+        const itemId = selectedId;
+        const itemType = selectedItemType;
+        const showCachedNotes = () => {
+            const selection = sendSelectionRef.current;
+            if (selection.id === itemId && selection.itemType === itemType) {
+                void selection.reload({ cacheOnly: true });
+            }
+        };
 
-        await addClientNote({
-            threadId,
+        const request = addClientNote({
+            itemId,
+            itemType,
             text,
+            noteId,
+            authorName: currentAttendant?.name ?? "Atendente",
         });
-
-        await loadSelectedThread();
+        showCachedNotes();
+        try {
+            await request;
+        } finally {
+            showCachedNotes();
+        }
     }
 
     const isOpeningPage =
@@ -1261,6 +1288,7 @@ export default function InboxPage() {
                                     onSchedule={() => setSchedulingPanelOpen(true)}
                                     customerPanelOpen={customerPanelOpen}
                                     onToggleCustomerPanel={toggleCustomerPanel}
+                                    onOpenNotes={openNotes}
                                     canFinalize={
                                         selectedItemType === "thread" &&
                                         selectedThreadMatchesSelection &&
@@ -1285,7 +1313,7 @@ export default function InboxPage() {
                                     data-open={customerPanelOpen}
                                     aria-hidden={!customerPanelOpen}
                                     inert={!customerPanelOpen}
-                                    className="fixed inset-y-3 right-3 z-40 w-[min(320px,calc(100vw-24px))] min-h-0 min-w-0 lg:static lg:z-auto lg:w-auto"
+                                    className="fixed top-[68px] bottom-3 right-3 z-40 w-[min(320px,calc(100vw-24px))] min-h-0 min-w-0 md:top-3 lg:static lg:z-auto lg:w-auto"
                                 >
                                     <div data-inbox-customer-content className="h-full">
                                     <CustomerPanel
@@ -1296,6 +1324,7 @@ export default function InboxPage() {
                                         clientId={selectedClientId}
                                         onMoveStage={handleMoveStage}
                                         onAddNote={handleAddNote}
+                                        noteFocusRequest={customerPanelOpen && noteFocusTarget?.id === selectedId && noteFocusTarget.type === selectedItemType ? noteFocusTarget.nonce : null}
                                         onClose={toggleCustomerPanel}
                                         canOpenClientProfile={Boolean(selectedProfileId)}
                                         onOpenClientProfile={() => {
@@ -1714,6 +1743,7 @@ function ChatPanel({
                        onSchedule,
                        customerPanelOpen,
                        onToggleCustomerPanel,
+                       onOpenNotes,
                        canFinalize,
                        isFinalizingConversation,
                        onLoadPreviousConversation,
@@ -1749,6 +1779,7 @@ function ChatPanel({
     onSchedule: () => void;
     customerPanelOpen: boolean;
     onToggleCustomerPanel: () => void;
+    onOpenNotes: () => void;
     canFinalize: boolean;
     isFinalizingConversation: boolean;
     onLoadPreviousConversation: () => Promise<void>;
@@ -1786,6 +1817,7 @@ function ChatPanel({
     const headerName = headerConversation?.name ?? "Carregando conversa";
     const headerChannel = headerConversation?.channel;
     const headerStatus = headerConversation?.status ?? (itemType === "conversation" ? "closed" : "open");
+    const canAddNote = Boolean(conversation && (conversation.client_id || conversation.instagram_user_id));
     const canSchedule = Boolean(headerConversation && (clientId || headerChannel === "Instagram" || headerChannel === "Facebook"));
     const isSending = pendingConversations.has(composerId);
     // A closed item can temporarily report can_reply=false while its thread reopens.
@@ -2019,6 +2051,18 @@ function ChatPanel({
 
                     <button
                         type="button"
+                        disabled={!canAddNote}
+                        title="Adicionar nota interna"
+                        aria-label="Adicionar nota interna"
+                        aria-controls="inbox-internal-notes"
+                        onClick={onOpenNotes}
+                        className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        <MessageSquarePlus size={16}/>
+                    </button>
+
+                    <button
+                        type="button"
                         disabled={!itemId}
                         title="Fixar conversa"
                         onClick={() => {
@@ -2076,24 +2120,29 @@ function ChatPanel({
             </div>
 
             {tagAssignmentError && <p role="alert" className="shrink-0 bg-red-soft px-4 py-2 text-xs text-red">{tagAssignmentError}</p>}
-            <ChatMessageList
-                key={`${itemType}:${itemId}`}
-                className="min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-3 py-4"
-                transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}
-                messages={displayMessages}
-                isLoading={isLoading && !conversation}
-                skeleton={<ChatMessagesSkeleton />}
-                emptyMessage="Nenhuma mensagem nesta conversa."
-                scrollbarClassName={scrollbarClass}
-                onQuoteMessage={canQuote ? selectQuote : undefined}
-                historyPagination={{
-                    hasMore: Boolean(conversation && hasOlderConversations),
-                    isLoading: isLoadingHistory,
-                    failed: historyLoadFailed,
-                    pageCount: historyPageCount,
-                    onLoadMore: onLoadPreviousConversation,
-                }}
-            />
+            <div className="relative flex min-h-0 flex-1 flex-col">
+                <ChatMessageList
+                    key={`${itemType}:${itemId}`}
+                    className="min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-3 py-4"
+                    transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}
+                    messages={displayMessages}
+                    isLoading={isLoading && !conversation}
+                    skeleton={<ChatMessagesSkeleton />}
+                    emptyMessage="Nenhuma mensagem nesta conversa."
+                    scrollbarClassName={scrollbarClass}
+                    onQuoteMessage={canQuote ? selectQuote : undefined}
+                    historyPagination={{
+                        hasMore: Boolean(conversation && hasOlderConversations),
+                        isLoading: isLoadingHistory,
+                        failed: historyLoadFailed,
+                        pageCount: historyPageCount,
+                        onLoadMore: onLoadPreviousConversation,
+                    }}
+                />
+                {!customerPanelOpen && canAddNote && conversation && (
+                    <InboxNotePreviews notes={conversation.notes} onOpen={onOpenNotes} />
+                )}
+            </div>
 
             <div className="shrink-0 border-t border-slate-100 p-2">
                 {sendError ? (
@@ -2320,6 +2369,7 @@ function CustomerPanel({
                            clientId,
                            onMoveStage,
                            onAddNote,
+                           noteFocusRequest,
                            onClose,
                            canOpenClientProfile,
                        onOpenClientProfile,
@@ -2328,31 +2378,14 @@ function CustomerPanel({
     headerConversation: InboxThreadListItem | null;
     clientId: string | null;
     onMoveStage: (direction: "previous" | "next") => Promise<void>;
-    onAddNote: (text: string) => Promise<void>;
+    onAddNote: (text: string, noteId: string) => Promise<void>;
+    noteFocusRequest: number | null;
     onClose: () => void;
     canOpenClientProfile: boolean;
     onOpenClientProfile: () => void;
 }) {
-    const [noteText, setNoteText] = useState("");
-    const [isSavingNote, setIsSavingNote] = useState(false);
-
     const headerName = headerConversation?.name ?? "Carregando cliente";
     const headerChannel = headerConversation?.channel;
-
-    async function handleAddNote() {
-        const text = noteText.trim();
-
-        if (!conversation || !text || isSavingNote) return;
-
-        setIsSavingNote(true);
-
-        try {
-            setNoteText("");
-            await onAddNote(text);
-        } finally {
-            setIsSavingNote(false);
-        }
-    }
 
     return (
         <aside
@@ -2478,74 +2511,6 @@ function CustomerPanel({
                         </div>
                     </PanelBlock>
 
-                    <PanelBlock title="Notas internas">
-                        <div className="rounded-2xl border border-slate-200 p-4">
-                            {conversation.notes.length > 0 ? (
-                                <div className="space-y-3">
-                                    {conversation.notes.map((note) => (
-                                        <div key={note.id} className="flex gap-3">
-                                            <div
-                                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-purple-soft text-xs font-bold text-purple">
-                                                {getInitials(note.author)}
-                                            </div>
-
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex items-center justify-between gap-3">
-                                                    <div
-                                                        title={note.author}
-                                                        className="truncate text-xs font-bold text-slate-800"
-                                                    >
-                                                        {note.author}
-                                                    </div>
-
-                                                    <div className="shrink-0 text-xs text-slate-400">
-                                                        {note.time}
-                                                    </div>
-                                                </div>
-
-                                                <p className="mt-1 text-sm leading-relaxed text-slate-500">
-                                                    {note.text}
-                                                </p>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            ) : (
-                                <p className="text-sm text-slate-400">
-                                    Nenhuma nota interna.
-                                </p>
-                            )}
-
-                            <div className="mt-4 flex gap-2">
-                                <input
-                                    value={noteText}
-                                    onChange={(event) => setNoteText(event.target.value)}
-                                    onKeyDown={(event) => {
-                                        if (event.key === "Enter") {
-                                            event.preventDefault();
-                                            handleAddNote();
-                                        }
-                                    }}
-                                    placeholder="Adicionar nota..."
-                                    className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-sm outline-none placeholder:text-slate-400"
-                                />
-
-                                <button
-                                    type="button"
-                                    disabled={isSavingNote || !noteText.trim()}
-                                    onClick={handleAddNote}
-                                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-slate-50 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    {isSavingNote ? (
-                                        <LoaderCircle size={16} className="animate-spin"/>
-                                    ) : (
-                                        <Send size={16}/>
-                                    )}
-                                </button>
-                            </div>
-                        </div>
-                    </PanelBlock>
-
                     <PanelBlock title="Dados CRM">
                         <div className="space-y-3 rounded-2xl border border-slate-200 p-4 text-sm">
                             <CrmDataRow icon={<Bot size={16}/>} label="Origem:" value={conversation.origin}/>
@@ -2556,6 +2521,16 @@ function CustomerPanel({
                     </PanelBlock>
                         </>
                     ) : null}
+                    {(conversation.client_id || conversation.instagram_user_id) && (
+                        <PanelBlock title="Notas internas">
+                            <InboxInternalNotes
+                                key={`${conversation.item_type}:${conversation.id}`}
+                                notes={conversation.notes}
+                                focusRequest={noteFocusRequest}
+                                onAdd={onAddNote}
+                            />
+                        </PanelBlock>
+                    )}
                 </>
             ) : (
                 <CustomerPanelBodySkeleton />
@@ -2963,13 +2938,4 @@ function getMessagePreview(text: string) {
     return withoutLegacyMetadata
         .replace(/[\u{E0020}-\u{E007F}]/gu, "")
         .trim();
-}
-
-function getInitials(name: string) {
-    const words = name.trim().split(/\s+/);
-
-    return words
-        .slice(0, 2)
-        .map((word) => word[0]?.toUpperCase())
-        .join("");
 }

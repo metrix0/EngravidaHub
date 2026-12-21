@@ -29,7 +29,7 @@ export function InitialsAvatar({
     const conversationState =
         explicitConversationState ?? detectedConversationState;
     const initials = getInitials(name);
-    const colorClass = getInitialsColor(initials);
+    const colorClass = getInitialsAvatarColor(name);
 
     useEffect(() => {
         if (explicitConversationState !== undefined) return;
@@ -167,7 +167,8 @@ function getInitials(name: string) {
         .toUpperCase();
 }
 
-function getInitialsColor(initials: string) {
+export function getInitialsAvatarColor(name: string) {
+    const initials = getInitials(name);
     const colors = [
         "bg-violet-100 text-violet-700",
         "bg-blue-100 text-blue-700",

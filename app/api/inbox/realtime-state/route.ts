@@ -13,6 +13,8 @@ type ThreadStateRow = {
     updated_at: string | null;
     unread_count: number | null;
     latest_conversation_id: string | null;
+    clients: { updated_at: string | null } | null;
+    instagram_user: { updated_at: string | null; linked_client: { updated_at: string | null } | null } | null;
 };
 
 type LatestMessageRow = {
@@ -51,7 +53,7 @@ export async function GET(request: Request) {
     const { data: thread, error: threadError } = await supabase
         .from("thread")
         .select(
-            "id, status, last_message_at, updated_at, unread_count, latest_conversation_id",
+            "id, status, last_message_at, updated_at, unread_count, latest_conversation_id, clients(updated_at), instagram_user:instagram_users!thread_instagram_user_id_fkey(updated_at, linked_client:clients!instagram_users_client_id_fkey(updated_at))",
         )
         .eq("id", threadId)
         .or(`channel.in.(Instagram,Facebook),assigned_attendant_id.eq.${attendant.id}`)
@@ -105,7 +107,7 @@ export async function GET(request: Request) {
         );
     }
 
-    const typedThread = thread as ThreadStateRow;
+    const typedThread = thread as unknown as ThreadStateRow;
     const typedLatestMessage =
         (latestMessage ?? null) as LatestMessageRow | null;
 
@@ -115,6 +117,9 @@ export async function GET(request: Request) {
         typedThread.updated_at ?? "",
         typedThread.unread_count ?? 0,
         typedThread.latest_conversation_id ?? "",
+        typedThread.clients?.updated_at ?? "",
+        typedThread.instagram_user?.updated_at ?? "",
+        typedThread.instagram_user?.linked_client?.updated_at ?? "",
         typedLatestMessage?.id ?? "",
         typedLatestMessage?.sent_at ?? "",
         typedLatestMessage?.conversation_id ?? "",
