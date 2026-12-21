@@ -1816,6 +1816,7 @@ function ChatPanel({
     const sendQueuesRef = useRef(new Map<string, Promise<void>>());
     const typingSentAtRef = useRef<Map<string, number> | null>(null);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const composerContainerRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const headerName = headerConversation?.name ?? "Carregando conversa";
@@ -2127,6 +2128,7 @@ function ChatPanel({
             <div className="relative flex min-h-0 flex-1 flex-col">
                 <ChatMessageList
                     key={`${itemType}:${itemId}`}
+                    composerContainerRef={composerContainerRef}
                     className="min-h-0 flex-1 overflow-y-auto bg-slate-50/40 px-3 py-4"
                     transferThreadId={conversation?.instagram_user_id ? conversation.thread_id : null}
                     messages={displayMessages}
@@ -2254,7 +2256,7 @@ function ChatPanel({
                     </div>
                 ) : null}
 
-                <div className="flex items-end gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+                <div ref={composerContainerRef} className="flex items-end gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
                     <textarea
                         ref={textareaRef}
                         rows={1}
