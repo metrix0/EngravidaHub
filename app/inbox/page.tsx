@@ -6,12 +6,10 @@ import {
     Bot,
     Archive,
     CalendarCheck,
-    ChevronLeft,
     ChevronRight,
     Clock,
     FileText,
     Filter,
-    Funnel,
     MapPin,
     LoaderCircle,
     Mail,
@@ -1008,18 +1006,6 @@ export default function InboxPage() {
         }
     }, [selectedThread, historyBefore, hasOlderConversations, isLoadingHistory]);
 
-    async function handleMoveStage(direction: "previous" | "next") {
-        const threadId = selectedThread?.thread_id;
-        if (!threadId) return;
-
-        await updateInboxThread({
-            threadId,
-            stageAction: direction,
-        });
-
-        await Promise.all([loadThreads(), loadSelectedThread()]);
-    }
-
     async function handleAddNote(text: string, noteId: string) {
         if (!selectedId || !text.trim()) return;
         const itemId = selectedId;
@@ -1289,6 +1275,7 @@ export default function InboxPage() {
                                     customerPanelOpen={customerPanelOpen}
                                     onToggleCustomerPanel={toggleCustomerPanel}
                                     onOpenNotes={openNotes}
+                                    onAddNote={handleAddNote}
                                     canFinalize={
                                         selectedItemType === "thread" &&
                                         selectedThreadMatchesSelection &&
@@ -1322,7 +1309,6 @@ export default function InboxPage() {
                                             selectedThreadMatchesSelection ? selectedThread : selectedListThread
                                         }
                                         clientId={selectedClientId}
-                                        onMoveStage={handleMoveStage}
                                         onAddNote={handleAddNote}
                                         noteFocusRequest={customerPanelOpen && noteFocusTarget?.id === selectedId && noteFocusTarget.type === selectedItemType ? noteFocusTarget.nonce : null}
                                         onClose={toggleCustomerPanel}
@@ -1744,6 +1730,7 @@ function ChatPanel({
                        customerPanelOpen,
                        onToggleCustomerPanel,
                        onOpenNotes,
+                       onAddNote,
                        canFinalize,
                        isFinalizingConversation,
                        onLoadPreviousConversation,
@@ -1780,6 +1767,7 @@ function ChatPanel({
     customerPanelOpen: boolean;
     onToggleCustomerPanel: () => void;
     onOpenNotes: () => void;
+    onAddNote: (text: string, noteId: string) => Promise<void>;
     canFinalize: boolean;
     isFinalizingConversation: boolean;
     onLoadPreviousConversation: () => Promise<void>;
@@ -2139,8 +2127,16 @@ function ChatPanel({
                         onLoadMore: onLoadPreviousConversation,
                     }}
                 />
-                {!customerPanelOpen && canAddNote && conversation && (
-                    <InboxNotePreviews notes={conversation.notes} onOpen={onOpenNotes} />
+                {canAddNote && conversation && (
+                    <InboxNotePreviews
+                        key={`note-previews:${conversation.item_type}:${conversation.id}`}
+                        conversationKey={`${conversation.item_type}:${conversation.id}`}
+                        latestMessageId={conversation.messages.at(-1)?.id ?? null}
+                        notes={conversation.notes}
+                        visible={!customerPanelOpen}
+                        onOpen={onOpenNotes}
+                        onAdd={onAddNote}
+                    />
                 )}
             </div>
 
@@ -2367,7 +2363,6 @@ function CustomerPanel({
                            conversation,
                            headerConversation,
                            clientId,
-                           onMoveStage,
                            onAddNote,
                            noteFocusRequest,
                            onClose,
@@ -2377,7 +2372,6 @@ function CustomerPanel({
     conversation: Conversation | null;
     headerConversation: InboxThreadListItem | null;
     clientId: string | null;
-    onMoveStage: (direction: "previous" | "next") => Promise<void>;
     onAddNote: (text: string, noteId: string) => Promise<void>;
     noteFocusRequest: number | null;
     onClose: () => void;
@@ -2463,54 +2457,6 @@ function CustomerPanel({
                 <>
                     {clientId ? (
                         <>
-                    <PanelBlock>
-                        <div className="group/funnel relative px-1 py-2">
-                            <div
-                                className="pointer-events-none absolute right-3 top-3 z-30 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/funnel:pointer-events-auto group-hover/funnel:opacity-100">
-                                <button
-                                    type="button"
-                                    title="Retroceder"
-                                    onClick={() => onMoveStage("previous")}
-                                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-md transition-colors hover:bg-slate-50 hover:text-slate-900"
-                                >
-                                    <ChevronLeft size={16}/>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    title="Avançar"
-                                    onClick={() => onMoveStage("next")}
-                                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-md transition-colors hover:bg-slate-50 hover:text-slate-900"
-                                >
-                                    <ChevronRight size={16}/>
-                                </button>
-                            </div>
-
-                            <div className="flex min-w-0 items-center gap-3">
-                                <div
-                                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
-                                    <Funnel size={18}/>
-                                </div>
-
-                                <div className="min-w-0 flex-1">
-                                    <div
-                                        title={conversation.funnel}
-                                        className="text-sm font-bold text-slate-950"
-                                    >
-                                        {conversation.funnel}
-                                    </div>
-
-                                    <div
-                                        title={conversation.funnelStage}
-                                        className="mt-1 text-sm text-slate-500"
-                                    >
-                                        {conversation.funnelStage}
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </PanelBlock>
-
                     <PanelBlock title="Dados CRM">
                         <div className="space-y-3 rounded-2xl border border-slate-200 p-4 text-sm">
                             <CrmDataRow icon={<Bot size={16}/>} label="Origem:" value={conversation.origin}/>
@@ -2772,17 +2718,6 @@ function CustomerPanelSkeleton() {
 function CustomerPanelBodySkeleton() {
     return (
         <>
-            <div className="mb-4 rounded-2xl border border-slate-200 p-4">
-                <div className="flex min-w-0 items-center gap-3">
-                    <Skeleton className="h-11 w-11 rounded-full" />
-
-                    <div className="min-w-0 flex-1">
-                        <Skeleton className="h-4 w-28 rounded-lg" />
-                        <Skeleton className="mt-2 h-4 w-40 rounded-lg" />
-                    </div>
-                </div>
-            </div>
-
             <div className="mb-4">
                 <Skeleton className="mb-2.5 h-5 w-32 rounded-lg" />
 
