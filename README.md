@@ -53,3 +53,5 @@ Components showcase are generated automatically with a Script + Husky.
 - npm run ui (generates /dev/ui page)
 
 - npm run headers (add directory headers to all files)
+
+<!-- Deployment trigger: 2026-12-22 -->
