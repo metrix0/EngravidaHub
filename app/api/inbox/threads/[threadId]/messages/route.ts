@@ -24,8 +24,10 @@ import { splitInstagramMessage, socialZernioExternalMessageId } from "@/lib/zern
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 180;
 
 const ATTACHMENT_BUCKET = "inbox-attachments";
+const INSTAGRAM_SEND_TIMEOUT_MS = 125_000;
 const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 const ATTACHMENT_URL_TTL_SECONDS = 24 * 60 * 60;
 const TEST_MODE = false;
@@ -223,7 +225,7 @@ export async function POST(
           })
         : Promise.resolve({ ok: false as const, status: 403, error: "O atendente precisa estar ativo e online." });
 
-    return runInboxSendRequest({
+    const response = await runInboxSendRequest({
         submissionId, attendantId: attendant.id, itemId, itemType,
         fingerprintInput: { action, text, attachment },
         execute: (checkpoint) => executeSend({
@@ -231,6 +233,14 @@ export async function POST(
             debug, startedAt, requestId, log, submissionId, checkpoint,
         }),
     });
+
+    if (response.status === 202) {
+        const resolved = await threadLookup;
+        if (resolved.ok && resolved.thread.channel === "Instagram") {
+            response.headers.set("X-Inbox-Send-Verification", "extended");
+        }
+    }
+    return response;
 }
 
 async function executeSend({
@@ -472,6 +482,10 @@ async function executeSend({
     }> = [];
 
     let providerStarted = false;
+    // One deadline per submission, including when Instagram needs several parts.
+    const instagramSendSignal = submissionId && thread.channel === "Instagram"
+        ? AbortSignal.timeout(INSTAGRAM_SEND_TIMEOUT_MS)
+        : undefined;
     try {
         log(
             `Calling ${isZernioThread ? "Zernio" : "Blip"} messages API`,
@@ -492,10 +506,12 @@ async function executeSend({
             }
 
             if (isZernioThread) {
+                instagramSendSignal?.throwIfAborted();
                 providerStarted = true;
                 const zernioMessage = await sendZernioInboxMessage({
                     conversationId: zernioConversationId,
                     accountId: zernioAccountId,
+                    signal: instagramSendSignal,
                     humanAgent: replyState.humanAgent,
                     attachmentUrl: signedData.signedUrl,
                     attachmentType: getZernioAttachmentType(
@@ -536,10 +552,12 @@ async function executeSend({
                 const persistedMessages = [];
 
                 for (const [index, part] of messageParts.entries()) {
+                    instagramSendSignal?.throwIfAborted();
                     providerStarted = true;
                     const zernioMessage = await sendZernioInboxMessage({
                         conversationId: zernioConversationId,
                         accountId: zernioAccountId,
+                        signal: instagramSendSignal,
                         humanAgent: replyState.humanAgent,
                         message: part,
                     });
@@ -614,10 +632,12 @@ async function executeSend({
                 });
             }
 
+            instagramSendSignal?.throwIfAborted();
             providerStarted = true;
             const zernioMessage = await sendZernioInboxMessage({
                 conversationId: zernioConversationId,
                 accountId: zernioAccountId,
+                signal: instagramSendSignal,
                 humanAgent: replyState.humanAgent,
                 message: messageParts[0] ?? text,
             });
