@@ -471,7 +471,9 @@ export async function processClinisysAppointmentCreated(appointment: ClinisysCre
     return { ok: !failed, skipped: false, scheduleId, meta, google };
 }
 
-export async function processClinisysAppointmentAttended(appointment: ClinisysCreatedAppointment) {
+export async function processClinisysAppointmentAttended(
+    appointment: ClinisysCreatedAppointment & { attendedAt?: string | null },
+) {
     const schedule = normalizeBigquerySchedule({
         source_schedule_id: appointment.externalId,
         data: saoPauloDate(new Date(appointment.startsAt)),
@@ -541,7 +543,10 @@ export async function processClinisysAppointmentAttended(appointment: ClinisysCr
     if (clientError) throw clientError;
 
     const { meta, google } = await sendAttendanceConversion({
-        schedule, client: client as ClientForSchedule, scheduleId: existing.id,
+        schedule,
+        client: client as ClientForSchedule,
+        scheduleId: existing.id,
+        attendedAt: appointment.attendedAt,
     });
     const failed = [meta, google].some((result) =>
         typeof result === "object" && result !== null &&
@@ -552,11 +557,12 @@ export async function processClinisysAppointmentAttended(appointment: ClinisysCr
 }
 
 async function sendAttendanceConversion({
-    schedule, client, scheduleId,
+    schedule, client, scheduleId, attendedAt,
 }: {
     schedule: NormalizedSchedule;
     client: ClientForSchedule;
     scheduleId: string;
+    attendedAt?: string | null;
 }) {
     if (!isFirstEvaluationProcedure(schedule.procedure_name)) {
         const skipped = { ok: true, skipped: true, reason: "not_a_first_evaluation" };
@@ -572,7 +578,7 @@ async function sendAttendanceConversion({
         type: "attendance",
         meta_event_name: "FindLocation",
         google_conversion_name: "attendance",
-        occurred_at: new Date().toISOString(),
+        occurred_at: attendedAt ?? new Date().toISOString(),
         confidence: 1,
     };
     const meta = await sendScheduleConversionOnce({

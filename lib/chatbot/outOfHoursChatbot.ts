@@ -327,11 +327,15 @@ async function answerWithKnowledgeSelection(
         // Reject numerical claims and links that are not present in the cited
         // approved text. Context may contain the patient's own age, not clinic facts.
         const approvedText = entries.map((entry) => entry?.text ?? "").join("\n");
-        const numbers: string[] = reply.match(/\d+(?:[.,]\d+)*(?:%|\s*ui)?/gi) ?? [];
         const contextText = history.map((turn) => turn.message).join("\n") + "\n" + message;
         const numericSources = result.intent === "answer" ? approvedText : contextText;
-        const sourceNumbers = new Set((numericSources.match(/\d+(?:[.,]\d+)*(?:%|\s*ui)?/gi) ?? []).map((number) => number.toLowerCase().replace(/\s+/g, "")));
-        if (numbers.some((number) => !sourceNumbers.has(number.toLowerCase().replace(/\s+/g, "")))) {
+        const sourceClaims = extractNumericClaims(numericSources);
+        const sourceNumbers = new Set(sourceClaims.map((claim) => claim.literal));
+        const sourcePrices = new Set(sourceClaims.map((claim) => claim.price).filter((price) => price !== null));
+        const unsupportedNumber = extractNumericClaims(reply).some((claim) =>
+            !sourceNumbers.has(claim.literal) && (claim.price === null || !sourcePrices.has(claim.price)),
+        );
+        if (unsupportedNumber) {
             return fallback();
         }
         const links: string[] = reply.match(/https?:\/\/[^\s)<>]+/gi) ?? [];
@@ -358,6 +362,27 @@ async function answerWithKnowledgeSelection(
         console.error("[out-of-hours-chatbot] conversation failed", error);
         return unsupportedQuestionReply(stage);
     }
+}
+
+function extractNumericClaims(text: string) {
+    return [...text.matchAll(/(R\$\s*)?(\d+(?:[.,]\d+)*)(%|\s*ui|\s+(?:reais|real)\b)?/gi)].map(
+        ([, currencyPrefix, amount, suffix]) => {
+            const unit = suffix?.trim().toLowerCase() ?? "";
+            const isPrice = (Boolean(currencyPrefix) && !unit) || unit === "real" || unit === "reais";
+            return {
+                literal: amount + (unit === "%" || unit === "ui" ? unit : ""),
+                price: isPrice ? normalizeBrazilianPrice(amount) : null,
+            };
+        },
+    );
+}
+
+function normalizeBrazilianPrice(amount: string): string | null {
+    // Compare equivalent BRL amounts without rounding or reinterpreting clinical numbers.
+    if (!/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(amount)) return null;
+    const [whole, decimals = ""] = amount.split(",");
+    const integer = whole.replace(/\./g, "").replace(/^0+(?=\d)/, "");
+    return integer + "," + decimals.padEnd(2, "0");
 }
 
 function buildReply({

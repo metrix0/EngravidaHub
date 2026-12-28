@@ -22,7 +22,6 @@ type ClientTracking = {
     id: string;
     name: string | null;
     external_contact_id: string | null;
-    created_at: string | null;
 
     fbclid: string | null;
     fbc: string | null;
@@ -43,8 +42,6 @@ type ClientTracking = {
     client_user_agent: string | null;
     state: string | null;
     country: string | null;
-
-    tracking_updated_at: string | null;
 };
 
 const metaPixelId = process.env.META_PIXEL_ID;
@@ -205,7 +202,7 @@ export async function sendMetaEvents({
         });
 
         const response = await fetch(
-            `https://graph.facebook.com/v20.0/${metaPixelId}/events?access_token=${metaAccessToken}`,
+            `https://graph.facebook.com/v25.0/${metaPixelId}/events?access_token=${metaAccessToken}`,
             {
                 method: "POST",
                 headers: {
@@ -284,7 +281,6 @@ async function getClientTracking({
                 id,
                 name,
                 external_contact_id,
-                created_at,
                 fbclid,
                 fbc,
                 fbp,
@@ -300,8 +296,7 @@ async function getClientTracking({
                 client_ip_address,
                 client_user_agent,
                 state,
-                country,
-                tracking_updated_at
+                country
             `
             )
             .eq("id", clientId)
@@ -325,7 +320,6 @@ async function getClientTracking({
                     id,
                     name,
                     external_contact_id,
-                    created_at,
                     fbclid,
                     fbc,
                     fbp,
@@ -341,8 +335,7 @@ async function getClientTracking({
                     client_ip_address,
                     client_user_agent,
                     state,
-                    country,
-                    tracking_updated_at
+                    country
                 `
                 )
                 .eq("id", conversation.client_id)
@@ -361,7 +354,6 @@ async function getClientTracking({
             id,
             name,
             external_contact_id,
-            created_at,
             fbclid,
             fbc,
             fbp,
@@ -377,8 +369,7 @@ async function getClientTracking({
             client_ip_address,
             client_user_agent,
             state,
-            country,
-            tracking_updated_at
+            country
         `
         )
         .or(
@@ -403,13 +394,6 @@ function buildUserData({
     tracking: ClientTracking | null;
 }) {
     const externalId = tracking?.external_contact_id ?? null;
-
-    const fbc =
-        tracking?.fbc ??
-        buildFbcFromFbclid(
-            tracking?.fbclid ?? null,
-            tracking?.tracking_updated_at ?? tracking?.created_at ?? null
-        );
 
     const parsedName = parseFullName(tracking?.name ?? null);
 
@@ -439,7 +423,7 @@ function buildUserData({
         ...(normalizedState ? { st: [hash(normalizedState)] } : {}),
         ...(normalizedCountry ? { country: [hash(normalizedCountry)] } : {}),
 
-        ...(fbc ? { fbc } : {}),
+        ...(tracking?.fbc ? { fbc: tracking.fbc } : {}),
         ...(tracking?.fbp ? { fbp: tracking.fbp } : {}),
         ...(tracking?.ctwa_clid ? { ctwa_clid: tracking.ctwa_clid } : {}),
     });
@@ -543,16 +527,6 @@ function stripBrazilPrefix(phone: string) {
     }
 
     return phone;
-}
-
-function buildFbcFromFbclid(fbclid: string | null, dateValue: string | null) {
-    if (!fbclid) return null;
-
-    const timestamp = dateValue
-        ? Math.floor(new Date(dateValue).getTime() / 1000)
-        : Math.floor(Date.now() / 1000);
-
-    return `fb.1.${timestamp}.${fbclid}`;
 }
 
 function removeNullValues<T extends Record<string, unknown>>(object: T) {
@@ -701,13 +675,6 @@ function buildMetaSentParameters({
     hashedEmail: string | null;
     tracking: ClientTracking | null;
 }) {
-    const fbc =
-        tracking?.fbc ??
-        buildFbcFromFbclid(
-            tracking?.fbclid ?? null,
-            tracking?.tracking_updated_at ?? tracking?.created_at ?? null
-        );
-
     const parsedName = parseFullName(tracking?.name ?? null);
     const normalizedState = normalizeBrazilState(tracking?.state ?? null);
     const normalizedCountry = normalizeCountry(tracking?.country ?? null);
@@ -727,7 +694,7 @@ function buildMetaSentParameters({
         normalizedState ? "st" : null,
         normalizedCountry ? "country" : null,
 
-        fbc ? "fbc" : null,
+        tracking?.fbc ? "fbc" : null,
         tracking?.fbp ? "fbp" : null,
         tracking?.ctwa_clid ? "ctwa_clid" : null,
 

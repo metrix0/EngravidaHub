@@ -489,7 +489,7 @@ function sanitizeZernioAd(value: unknown): ZernioAd | null {
     const creative = asRecord(ad.creative);
 
     return {
-        id: stringValue(ad._id),
+        id: stringValue(ad._id) ?? stringValue(ad.id),
         name: stringValue(ad.name),
         platform: stringValue(ad.platform),
         platform_ad_id: stringValue(ad.platformAdId),

@@ -18,6 +18,7 @@ export const INBOX_THREAD_CACHE_CHANGED_EVENT =
 const OPTIMISTIC_CACHE_TTL_MS = 5_000;
 const SEND_REQUEST_TIMEOUT_MS = 15_000;
 const SEND_VERIFICATION_TIMEOUT_MS = 4_000;
+const EXTENDED_SEND_VERIFICATION_WINDOW_MS = 145_000;
 
 type AddClientNoteResponse = {
     ok: boolean;
@@ -262,8 +263,15 @@ export async function postInboxSend(
     const submissionId = globalThis.crypto.randomUUID();
     const payload = JSON.stringify({ ...body, submission_id: submissionId });
     let uncertain = false;
-    async function verify(): Promise<SendInboxMessageResponse> {
-        for (const delay of [0, 500, 1000, 2000, 4000, 8000]) {
+    async function verify(allowExtendedVerification = false): Promise<SendInboxMessageResponse> {
+        const deadline = performance.now() + EXTENDED_SEND_VERIFICATION_WINDOW_MS;
+        const delays = [0, 500, 1000, 2000, 4000, 8000];
+        let extendedVerification = false;
+        for (let attempt = 0; ; attempt += 1) {
+            const delay = delays[attempt] ?? 8000;
+            if (attempt >= delays.length &&
+                (!extendedVerification || performance.now() + delay + SEND_VERIFICATION_TIMEOUT_MS > deadline)) break;
+
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
             let response: Response | undefined;
             let json: Record<string, unknown> | undefined;
@@ -286,10 +294,14 @@ export async function postInboxSend(
             }
             if (!uncertain) onVerifying?.();
             uncertain = true;
+            if (allowExtendedVerification && response?.status === 202 &&
+                response.headers.get("X-Inbox-Send-Verification") === "extended") {
+                extendedVerification = true;
+            }
         }
-        throw new InboxSendUncertainError(verify);
+        throw new InboxSendUncertainError(() => verify());
     }
-    return verify();
+    return verify(true);
 }
 
 export async function sendInboxMessage({

@@ -30,20 +30,23 @@ const reply = (body, status = 200, headers = {}) => new Response(JSON.stringify(
 
 (async () => {
     const { api, calls } = load((url, n) => {
-        if (n === 1) return reply({ ads: [{ platformAdId: "a", name: "A" }], pagination: { pages: 2 } });
+        if (n === 1) return reply({ ads: [{ id: "zernio-a", platformAdId: "a", name: "A" }], pagination: { pages: 2 } });
         if (n === 2) return reply({ error: "limit" }, 429, { "Retry-After": "12" });
-        if (n === 3) return reply({ ads: [{ platformAdId: "b", name: "B" }], pagination: { pages: 2 } });
-        return reply({ ad: { platformAdId: "c", name: "C" }, media: [] });
+        if (n === 3) return reply({ ads: [{ _id: "zernio-b", platformAdId: "b", name: "B" }], pagination: { pages: 2 } });
+        return reply({ ad: { id: "zernio-c", platformAdId: "c", name: "C" }, media: [] });
     });
     const request = api.createZernioAdSyncRequest();
     const ads = await api.listZernioAdsForSync(["a", "b"], request);
     assert.equal(ads.get("a").name, "A");
     assert.equal(ads.get("b").name, "B");
+    assert.equal(ads.get("a").id, "zernio-a");
+    assert.equal(ads.get("b").id, "zernio-b");
     assert.match(calls[0].path, /source=all.*page=1/);
     assert.equal(calls[1].path, calls[2].path);
     assert.equal(calls[1].at - calls[0].at, 8000);
     assert.equal(calls[2].at - calls[1].at, 12000);
-    await Promise.all([api.getZernioAd("c", request), api.getZernioAdMedia("c", request)]);
+    const [ad] = await Promise.all([api.getZernioAd("c", request), api.getZernioAdMedia("c", request)]);
+    assert.equal(ad.id, "zernio-c");
     assert.equal(calls[3].at - calls[2].at, 8000);
     assert.equal(calls[4].at - calls[3].at, 8000);
 

@@ -11,7 +11,7 @@ function load(file, mocks = {}, globals = {}, suffix = '') {
     }).outputText;
     vm.runInNewContext(source + suffix, {
         exports, require: name => name in mocks ? mocks[name] : require(name),
-        AbortSignal, console, Date, Intl, URL, URLSearchParams, process, setTimeout, crypto: require("node:crypto").webcrypto, ...globals,
+        AbortSignal, console, Date, Intl, URL, URLSearchParams, process, performance, setTimeout, crypto: require("node:crypto").webcrypto, ...globals,
     }, { filename: file });
     return exports;
 }
@@ -201,7 +201,7 @@ async function lostResponse() {
             requests.push(JSON.parse(init.body));
             attempts++;
             if (attempts === 1) throw new TypeError('Failed to fetch');
-            if (attempts === 2) return { ok: true, status: 202, json: async () => ({ ok: false, send_state: 'pending' }) };
+            if (attempts === 2) return { ok: true, status: 202, headers: new Headers(), json: async () => ({ ok: false, send_state: 'pending' }) };
             return response({ ok: true, message: saved, thread_id: 'thread-1', reopened: false, persisted: true, send_state: 'sent' });
         },
     });
@@ -219,7 +219,7 @@ async function unresolvedSend() {
         fetch: async (url, init) => {
             ids.push(JSON.parse(init.body).submission_id);
             return complete ? response({ ok: true, message: saved, thread_id: 'thread-1', reopened: false })
-                : { ok: true, status: 202, json: async () => ({ ok: false, send_state: 'pending' }) };
+                : { ok: true, status: 202, headers: new Headers(), json: async () => ({ ok: false, send_state: 'pending' }) };
         },
     });
     let failure;
@@ -228,8 +228,44 @@ async function unresolvedSend() {
     complete = true;
     assert.equal((await failure.verify()).message.id, saved.id);
     assert.equal(new Set(ids).size, 1);
+    assert.equal(ids.length, 7);
 }
 
+async function slowInstagramConfirmation(completes) {
+    const submissions = new Set();
+    let elapsed = 0;
+    let originalRequest = true;
+    let verifyingCalls = 0;
+    const api = load('lib/inbox/inboxApi.ts', { '@/lib/inbox/tagAssignments': load('lib/inbox/tagAssignments.ts') }, {
+        performance: { now: () => elapsed },
+        setTimeout: (callback, delay) => { elapsed += delay; callback(); },
+        fetch: async (_url, init) => {
+            submissions.add(JSON.parse(init.body).submission_id);
+            if (originalRequest) {
+                originalRequest = false;
+                elapsed += 15_000;
+                throw new DOMException('The original request timed out', 'TimeoutError');
+            }
+            if (completes && elapsed >= 82_909) {
+                return response({ ok: true, message: saved, thread_id: 'thread-1', send_state: 'sent' });
+            }
+            return new Response(JSON.stringify({ ok: false, send_state: 'pending' }), {
+                status: 202,
+                headers: { 'X-Inbox-Send-Verification': 'extended' },
+            });
+        },
+    });
+    const send = api.postInboxSend('thread-1', { text: 'Olá' }, () => { verifyingCalls++; });
+    if (completes) {
+        assert.equal((await send).message.id, saved.id);
+        assert.ok(elapsed >= 82_909 && elapsed < 91_000);
+    } else {
+        await assert.rejects(send, api.InboxSendUncertainError);
+        assert.ok(elapsed >= 125_000 && elapsed <= 145_000);
+    }
+    assert.equal(verifyingCalls, 1);
+    assert.equal(submissions.size, 1);
+}
 
 function mockLedger() {
     const records = new Map();
@@ -259,7 +295,7 @@ function mockLedger() {
     } };
     return { db, messages, records };
 }
-const nextResponse = { json: (payload, init = {}) => ({ status: init.status ?? 200, json: async () => payload }) };
+const nextResponse = { json: (payload, init = {}) => ({ status: init.status ?? 200, headers: new Headers(init.headers), json: async () => payload }) };
 
 async function durableSubmission() {
     const { db, messages, records } = mockLedger();
@@ -396,6 +432,8 @@ async function humanAgentSendRoute() {
         { channel: "Instagram", age: 48, calls: 1, tagged: true, closed: true },
         { channel: "Facebook", age: 48, calls: 1, tagged: true, closed: true },
         { channel: "Instagram", age: 48, calls: 1, tagged: true, closed: true, reject: true, status: 502 },
+        { channel: "Instagram", age: 1, calls: 1, unavailable: true, status: 202 },
+        { channel: "Facebook", age: 1, calls: 1, unavailable: true, status: 202 },
         { channel: "Instagram", age: 168, calls: 0, status: 409 },
         { channel: "Facebook", age: 169, calls: 0, closed: true, status: 409 },
         { channel: "Instagram", age: 169, calls: 0, attachment: true, status: 409 },
@@ -407,12 +445,15 @@ async function humanAgentSendRoute() {
     for (const scenario of scenarios) {
         const social = scenario.channel !== "WhatsApp";
         const calls = [], persisted = [], updates = [], blipCalls = [];
+        const providerSignals = [], instagramTimeouts = [];
         const thread = { id: "thread-test", client_id: social ? null : "client-test", instagram_user_id: social ? "social-test" : null, status: scenario.closed ? "closed" : "open", source: social ? "zernio" : "blip", channel: scenario.channel, assigned_attendant_id: "attendant-test", last_client_message_at: scenario.age === null ? null : new Date(now - scenario.age * hour).toISOString(), external_thread_id: "remote-test", external_account_id: "account-test" };
         const conversation = { id: "conversation-test", thread_id: thread.id, client_id: thread.client_id, instagram_user_id: thread.instagram_user_id };
         const client = load("lib/zernio/client.ts", {}, {
             Headers, AbortSignal, process: { env: { ZERNIO_API_KEY: "test-only" } },
             fetch: async (url, init) => {
                 calls.push(JSON.parse(init.body));
+                providerSignals.push(init.signal);
+                if (scenario.unavailable) return { ok: false, status: 503, text: async () => JSON.stringify({ code: "temporarily_unavailable" }) };
                 return scenario.reject ? { ok: false, status: 403, text: async () => JSON.stringify({ error: "Rejected by test provider" }) } : { ok: true, text: async () => JSON.stringify({ data: { messageId: "msg-" + calls.length, sentAt: new Date(now).toISOString() } }) };
             },
         });
@@ -443,7 +484,11 @@ async function humanAgentSendRoute() {
             "@/lib/inbox/whatsappTransfer": { WHATSAPP_TRANSFER_TEMPLATE_URL: "https://example.test/transfer" },
             "@/lib/inbox/replyWindow": load("lib/inbox/replyWindow.ts", {}, { Date: FixedDate }),
             "@/lib/zernio/messageText": load("lib/zernio/messageText.ts", { "@/lib/zernio/client": client }),
-        }, { Date: FixedDate, console: { info() {}, error() {} } });
+        }, {
+            Date: FixedDate,
+            AbortSignal: { timeout: ms => { instagramTimeouts.push(ms); return AbortSignal.timeout(ms); } },
+            console: { info() {}, error() {} },
+        });
         const body = { text: scenario.long ? "x".repeat(2100) : "QA test", item_type: scenario.closed ? "conversation" : "thread",
             ...(scenario.attachment ? { action: "send_attachment", attachment: { path: "thread-test/qa.png", name: "qa.png", mime_type: "image/png", size: 100 } } : {}),
             ...(scenario.offline ? {} : { submission_id: "12345678-1234-4123-8123-123456789012" }),
@@ -451,13 +496,16 @@ async function humanAgentSendRoute() {
         const result = await api.POST({ method: "POST", url: "http://localhost:3001/api/inbox/threads/test/messages", json: async () => body }, { params: Promise.resolve({ threadId: scenario.closed ? conversation.id : thread.id }) });
         assert.equal(result.status, scenario.status ?? 200, JSON.stringify(scenario));
         assert.equal(calls.length, scenario.calls, JSON.stringify(scenario));
+        assert.deepEqual(instagramTimeouts, scenario.channel === "Instagram" && scenario.calls ? [125_000] : []);
+        if (scenario.channel === "Instagram") assert.ok(providerSignals.every(signal => signal === providerSignals[0]));
+        assert.equal(result.headers.get("X-Inbox-Send-Verification"), scenario.channel === "Instagram" && scenario.unavailable ? "extended" : null);
         assert.equal(blipCalls.length, scenario.blipCalls ?? 0);
         for (const payload of calls) {
             assert.equal(payload.messageTag, scenario.tagged ? "HUMAN_AGENT" : undefined);
             assert.equal(payload.messagingType, scenario.tagged ? "MESSAGE_TAG" : undefined);
             if (scenario.attachment) assert.equal(payload.attachmentType, "image");
         }
-        assert.equal(persisted.length, scenario.reject ? 0 : scenario.calls + (scenario.blipCalls ?? 0));
+        assert.equal(persisted.length, scenario.reject || scenario.unavailable ? 0 : scenario.calls + (scenario.blipCalls ?? 0));
         assert.equal(updates.join(","), scenario.closed && scenario.calls ? (scenario.reject ? "open,closed" : "open") : "");
         if (scenario.long) assert.equal(calls.map(c => c.message).join(""), body.text);
     }
@@ -554,6 +602,8 @@ function optimisticContactTags() {
     await confirmedRejection();
     await lostResponse();
     await unresolvedSend();
+    await slowInstagramConfirmation(true);
+    await slowInstagramConfirmation(false);
     await cacheRace(true);
     await cacheRace(false);
     await incomingDuringSend();
@@ -565,5 +615,5 @@ function optimisticContactTags() {
     await persistenceRetry(2);
     await persistenceRetry(3);
     await persistenceRetry(1, false);
-    console.log('Inbox send: 16 regression scenarios passed');
+    console.log('Inbox send: 18 regression scenarios passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
