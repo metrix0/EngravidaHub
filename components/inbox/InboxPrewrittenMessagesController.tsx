@@ -45,7 +45,8 @@ export default function InboxPrewrittenMessagesController({
     const isInbox = pathname === "/inbox" || pathname.startsWith("/inbox/");
 
     const [composer, setComposer] = useState<ComposerElements | null>(null);
-    const [isOpen, setIsOpen] = useState(false);
+    const [openSource, setOpenSource] = useState<"shortcut" | "slash" | null>(null);
+    const isOpen = openSource !== null;
     const [query, setQuery] = useState("");
     const [baseMessages, setMessages] = useState<PrewrittenMessage[]>([]);
     const [transferTemplates, setTransferTemplates] = useState<{ threadId: string; messages: PrewrittenMessage[] } | null>(null);
@@ -166,7 +167,7 @@ export default function InboxPrewrittenMessagesController({
         const sent = await clickSendWhenReady(currentComposer.container);
 
         if (sent) {
-            setIsOpen(false);
+            setOpenSource(null);
         } else {
             setSendError(
                 "A mensagem foi aplicada, mas não foi possível acionar o envio automaticamente.",
@@ -181,7 +182,7 @@ export default function InboxPrewrittenMessagesController({
         if (!isInbox) {
             composerRef.current = null;
             setComposer(null);
-            setIsOpen(false);
+            setOpenSource(null);
             return;
         }
 
@@ -250,7 +251,7 @@ export default function InboxPrewrittenMessagesController({
             event.stopPropagation();
             setQuery(textarea.value);
             setSendError(null);
-            setIsOpen((current) => !current);
+            setOpenSource((current) => current ? null : "shortcut");
         }
 
         function handleTextareaInput(event: Event) {
@@ -264,7 +265,7 @@ export default function InboxPrewrittenMessagesController({
                     setComposerValue(textarea, message.text);
                     setQuery(message.text);
                     setSendError(null);
-                    setIsOpen(false);
+                    setOpenSource(null);
                     textarea.focus();
                     textarea.setSelectionRange(message.text.length, message.text.length);
                     return;
@@ -275,7 +276,10 @@ export default function InboxPrewrittenMessagesController({
 
             if (isSlashQuery(value)) {
                 setSendError(null);
-                setIsOpen(true);
+                setOpenSource("slash");
+            } else if (event instanceof InputEvent) {
+                // Programmatic template insertion leaves dismissal to the apply or send handler.
+                setOpenSource((current) => current === "slash" ? null : current);
             }
         }
 
@@ -363,11 +367,11 @@ export default function InboxPrewrittenMessagesController({
                 return;
             }
 
-            setIsOpen(false);
+            setOpenSource(null);
         }
 
         function handleEscape(event: KeyboardEvent) {
-            if (event.key === "Escape") setIsOpen(false);
+            if (event.key === "Escape") setOpenSource(null);
         }
 
         document.addEventListener("mousedown", handlePointerDown);
@@ -386,7 +390,7 @@ export default function InboxPrewrittenMessagesController({
         setComposerValue(currentComposer.textarea, message.text);
         setQuery(message.text);
         setSendError(null);
-        setIsOpen(false);
+        setOpenSource(null);
         currentComposer.textarea.focus();
     }
 
