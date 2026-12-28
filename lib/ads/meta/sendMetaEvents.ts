@@ -205,7 +205,7 @@ export async function sendMetaEvents({
         });
 
         const response = await fetch(
-            `https://graph.facebook.com/v20.0/${metaPixelId}/events?access_token=${metaAccessToken}`,
+            `https://graph.facebook.com/v25.0/${metaPixelId}/events?access_token=${metaAccessToken}`,
             {
                 method: "POST",
                 headers: {
