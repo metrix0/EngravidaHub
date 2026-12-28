@@ -208,7 +208,56 @@ async function main() {
     }
     console.log("PASS: social chatbot flags, 22:00–07:00 boundaries, both channels, session isolation, options, split messages, burst drain, handoff, human window, and fail-closed delivery");
     await sharedProcessor();
+    await approvedPriceFormatting();
     await webhooks();
+}
+
+async function approvedPriceFormatting() {
+    const message = "Estou com dificuldade para engravidar, vocês podem me ajudar?";
+    const modelReply = [
+        "Sim. A Engravida é uma clínica de reprodução humana assistida onde investigamos as causas da dificuldade para engravidar e indicamos a medicação ou o tratamento mais adequado para cada caso.",
+        "O ideal é passar em uma consulta com um médico especialista em reprodução humana.",
+        "A consulta para o casal custa R$ 300,00 no dia ou R$ 250,00 com pagamento antecipado, com direito a um retorno em até 90 dias; pode ser presencial ou online.",
+        "Você gostaria de agendar uma consulta?",
+    ].join(" ");
+    const candidate = {
+        intent: "answer",
+        stage: "infertilidade",
+        reply: modelReply,
+        knowledge_ids: ["infertilidade:zxc", "infertilidade:sdf-invest", "infertilidade:ideal", "infertilidade:wer"],
+        awaiting_schedule_interest: true,
+        subject: "Dificuldade para engravidar",
+    };
+    class FakeOpenAI {
+        responses = { create: async () => ({ output_text: JSON.stringify(candidate) }) };
+    }
+    const { routeOutOfHoursChatbot } = load("lib/chatbot/outOfHoursChatbot.ts", {
+        openai: { default: FakeOpenAI },
+        "@/lib/chatbot/knowledgeBase": load("lib/chatbot/knowledgeBase.ts"),
+    }, { ...globals, process: { env: { OPENAI_API_KEY: "test" } } });
+
+    const replay = () => routeOutOfHoursChatbot({ message, stage: "menu", allowScheduling: true });
+    const accepted = await replay();
+    assert.equal(accepted.route, "ai", "The captured fertility reply should pass currency validation");
+    assert.equal(accepted.reply, modelReply);
+
+    for (const reply of [
+        modelReply.replace("R$ 250,00", "R$ 250,50"),
+        modelReply.replace("R$ 300,00", "R$ 90,00"),
+        modelReply.replace("90 dias", "91 dias"),
+    ]) {
+        candidate.reply = reply;
+        assert.equal((await replay()).route, "fallback", reply);
+    }
+
+    candidate.knowledge_ids = ["infertilidade:asd"];
+    candidate.reply = "O valor da FIV é de 12000 reais.";
+    assert.equal((await replay()).route, "ai");
+    for (const reply of ["O valor da FIV é de 12001 reais.", "A taxa é de 225%.", "A dose é de 226 UI."]) {
+        candidate.reply = reply;
+        assert.equal((await replay()).route, "fallback", reply);
+    }
+    console.log("PASS: captured fertility reply is accepted; altered prices, days, percentages and doses are rejected");
 }
 
 async function sharedProcessor() {
