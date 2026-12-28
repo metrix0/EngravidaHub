@@ -37,6 +37,7 @@ const addressSchema = z.object({
 const appointmentSchema = z.object({
     startsAt: z.string().datetime({ offset: true }),
     endsAt: z.string().datetime({ offset: true }),
+    attendedAt: z.string().datetime({ offset: true }).nullable().optional(),
     status: z.enum(["scheduled", "confirmed", "completed", "cancelled", "no_show"]),
     format: z.enum(["congelamento", "casal"]).nullable(),
     procedureName: z.string().trim().min(1).max(180),
@@ -219,6 +220,7 @@ export async function POST(request: Request) {
                 externalId: body.externalId,
                 clientId,
                 startsAt: appointment.startsAt,
+                attendedAt: appointment.attendedAt,
                 status: appointment.status,
                 patientName: appointment.patient.name,
                 patientPhone: appointment.patient.phone ?? null,

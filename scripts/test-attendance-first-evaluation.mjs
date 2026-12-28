@@ -7,6 +7,7 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const calls = [];
 const claims = [];
+const attendedAt = '2026-12-17T09:21:38-03:00';
 const source = readFileSync(new URL('../lib/schedules/cliniSysSchedulesIntoSupabaseAndAds.ts', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -36,11 +37,12 @@ for (const [procedure, expectedSource] of [
     ['1a Avaliacao de Reproducao Humana', 'other'],
 ]) {
     calls.length = 0; claims.length = 0;
-    await exports.sendAttendanceConversion({ schedule: { procedure_name: procedure }, client: { id: 'qa' }, scheduleId: 'qa-schedule' });
+    await exports.sendAttendanceConversion({ schedule: { procedure_name: procedure }, client: { id: 'qa' }, scheduleId: 'qa-schedule', attendedAt });
     assert.deepEqual(calls.map(([platform]) => platform), ['meta', 'google'], procedure);
     assert.equal(claims.length, 2);
     assert.ok(claims.every(([, type, id]) => type === 'attendance' && id === 'qa-schedule'));
     assert.equal(calls[0][1].events[0].meta_event_name, 'FindLocation');
+    assert.equal(calls[0][1].events[0].occurred_at, attendedAt);
     assert.equal(calls[0][1].attendance_action_source, expectedSource);
     assert.equal(calls[1][1].attendance_action_source, undefined);
 }
@@ -63,9 +65,10 @@ const senderCompiled = ts.transpileModule(senderSource, {
 }).outputText;
 const senderExports = {};
 const payloads = [];
+let clientTracking = null;
 const db = {
     from: () => ({
-        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }),
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: clientTracking }) }) }),
         insert: () => ({ select: async () => ({ data: [{ id: 'qa-event' }] }) }),
         update: () => ({ in: async () => ({ error: null }) }),
     }),
@@ -101,5 +104,43 @@ for (const [type, eventName, source, expectedSource] of [
     assert.equal(payload.action_source, expectedSource);
     assert.equal(payload.event_name, eventName);
     assert.equal(payload.event_id, `qa-schedule:${type}`);
+    assert.equal(payload.event_time, Date.parse('2026-12-17T12:00:00Z') / 1000);
 }
 console.log('PASS: Meta attendance source mapping and unchanged lead/schedule payloads.');
+
+const tintimSource = readFileSync(new URL('../lib/tintim/attribution.ts', import.meta.url), 'utf8');
+const tintimCompiled = ts.transpileModule(tintimSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const tintimExports = {};
+vm.runInNewContext(tintimCompiled, { exports: tintimExports, require, Date });
+
+const visitedAt = '2026-12-17T08:05:04.321-03:00';
+const visit = {
+    created_isoformat: visitedAt,
+    params: { fbclid: 'synthetic-click-id', _fbp: 'fb.1.1797505504321.12345' },
+    meta: { remote_addr: '192.0.2.1', http_user_agent: { raw: 'SyntheticBrowser/1.0' } },
+};
+const fbc = `fb.1.${Date.parse(visitedAt)}.synthetic-click-id`;
+const storedCookie = 'fb.1.1797505504321.original-click-id';
+assert.equal(tintimExports.extractTintimClientTracking({ visit }).fbc, fbc);
+assert.equal(tintimExports.extractTintimClientTracking({ visit, _fbc: storedCookie }).fbc, storedCookie);
+assert.equal(tintimExports.extractTintimClientTracking({ visit: { ...visit, created_isoformat: null } }).fbc, null);
+assert.equal(tintimExports.extractTintimClientTracking({ visit, fbclid: 'other-click-id' }).fbc, null);
+
+const sendAttendance = () => senderExports.sendMetaEvents({
+    events: [{ type: 'attendance', meta_event_name: 'FindLocation', occurred_at: attendedAt, confidence: 1 }],
+    phone: '5511999990000', client_id: 'qa', schedule_id: 'qa-schedule',
+});
+clientTracking = tintimExports.extractTintimClientTracking({ visit });
+assert.equal((await sendAttendance()).ok, true);
+const sentUserData = payloads.at(-1).data[0].user_data;
+assert.equal(sentUserData.fbc, fbc);
+assert.equal(sentUserData.fbp, visit.params._fbp);
+assert.equal(sentUserData.client_ip_address, visit.meta.remote_addr);
+assert.equal(sentUserData.client_user_agent, visit.meta.http_user_agent.raw);
+
+clientTracking = { fbclid: 'legacy-click-without-visit-timestamp' };
+assert.equal((await sendAttendance()).ok, true);
+assert.equal(payloads.at(-1).data[0].user_data.fbc, undefined);
+console.log('PASS: TinTim visit time and existing cookies feed CAPI without fabricating timestamps for legacy click IDs.');

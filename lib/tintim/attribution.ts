@@ -17,6 +17,8 @@ export type TintimPayload = {
     fbclid?: string | null;
     fbc?: string | null;
     fbp?: string | null;
+    _fbc?: string | null;
+    _fbp?: string | null;
 
     gclid?: string | null;
     gbraid?: string | null;
@@ -42,6 +44,7 @@ export type TintimPayload = {
     } | null;
 
     visit?: {
+        created_isoformat?: string | null;
         meta?: {
             remote_addr?: string | null;
             http_user_agent?: {
@@ -57,6 +60,8 @@ export type TintimPayload = {
             fbclid?: string | null;
             fbc?: string | null;
             fbp?: string | null;
+            _fbc?: string | null;
+            _fbp?: string | null;
 
             gclid?: string | null;
             gbraid?: string | null;
@@ -77,11 +82,17 @@ type TintimClientTracking = ReturnType<typeof extractTintimClientTracking>;
 
 export function extractTintimClientTracking(payload: TintimPayload) {
     const params = payload.visit?.params ?? {};
+    const visitFbclid = firstValue(params.fbclid);
+    const fbclid = firstValue(payload.fbclid, visitFbclid);
+    const fbc = firstValue(payload.fbc, params.fbc, payload._fbc, params._fbc)
+        ?? (fbclid === visitFbclid
+            ? formatVisitFbc(visitFbclid, payload.visit?.created_isoformat)
+            : null);
 
     return {
-        fbclid: firstValue(payload.fbclid, params.fbclid),
-        fbc: firstValue(payload.fbc, params.fbc),
-        fbp: firstValue(payload.fbp, params.fbp),
+        fbclid,
+        fbc,
+        fbp: firstValue(payload.fbp, params.fbp, payload._fbp, params._fbp),
 
         gclid: firstValue(payload.gclid, params.gclid),
         gbraid: firstValue(payload.gbraid, params.gbraid),
@@ -103,6 +114,15 @@ export function extractTintimClientTracking(payload: TintimPayload) {
         state: firstValue(payload.location?.state),
         country: firstValue(payload.location?.country),
     };
+}
+
+function formatVisitFbc(fbclid: string | null, visitedAt: string | null | undefined) {
+    if (!fbclid || !visitedAt) return null;
+
+    const milliseconds = Date.parse(visitedAt);
+    return Number.isFinite(milliseconds) && milliseconds > 0
+        ? `fb.1.${milliseconds}.${fbclid}`
+        : null;
 }
 
 export function buildTintimAttributionEvent({
@@ -131,7 +151,8 @@ export function buildTintimAttributionEvent({
         tracking.gbraid,
         tracking.wbraid,
         tracking.fbclid,
-        tracking.fbc,
+        // Keep the fingerprint stable when replaying webhooks received before visit-based formatting.
+        firstValue(payload.fbc, payload.visit?.params?.fbc),
         tracking.ctwa_clid,
     ];
 
