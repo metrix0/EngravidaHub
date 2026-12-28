@@ -1,7 +1,7 @@
 // app/api/analyze/route.ts
 import { NextResponse } from "next/server";
 
-import { runGoogleBatchAnalysis } from "@/lib/ai/googleBatchAnalysis";
+import { collectGoogleBatchAnalysis, runGoogleBatchAnalysis } from "@/lib/ai/googleBatchAnalysis";
 import { matchConversationOriginMap } from "@/lib/conversations/matchConversationOriginMap";
 import { messageToConversations } from "@/lib/conversations/messagesToConversations";
 import { matchMessagesSenderName } from "@/lib/messages/matchMessagesSenderName";
@@ -57,6 +57,18 @@ export async function GET(request: Request) {
 
     try {
         const { searchParams } = new URL(request.url);
+        if (searchParams.get("action") === "collect") {
+            const secret = process.env.CRON_SECRET;
+            if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
+                return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+            }
+            const collected = await runLoggedStage(
+                "google_batch_collect",
+                collectGoogleBatchAnalysis,
+                (result) => ({ jobs: result.length, checkpointed: result.filter((job) => "checkpointed" in job).length }),
+            );
+            return NextResponse.json({ ok: true, collected });
+        }
         const inactivityHours = Number(searchParams.get("inactivity_hours") ?? 16);
         const limit = Number(searchParams.get("limit") ?? 100000);
         const platform = readAnalysisPlatform(searchParams.get("platform"));

@@ -10,6 +10,14 @@ import {
 import { supabase } from "@/lib/supabase/client";
 
 type AnalysisEvidence = { tunnel_attribution?: unknown; pattern_signals?: unknown };
+type MessageAttribution = Omit<TunnelReferral, "messages"> & {
+    id: string;
+    referral_received_at: string | null;
+};
+type ReferralMessage = {
+    text: string | null;
+    attribution: MessageAttribution | MessageAttribution[] | null;
+};
 
 export async function reconcileConversationTunnel(conversationId: string, analysis?: AnalysisEvidence) {
     const { data: conversation, error } = await supabase.from("conversations")
@@ -30,16 +38,25 @@ export async function reconcileConversationTunnel(conversationId: string, analys
     }
 
     const { client_id, instagram_user_id } = conversation;
-    const { data: referrals, error: referralError } = await supabase.from("conversation_ad_attributions")
-        .select("campaign_name,ad_set_name,ad_name,referral_ad_title,messages!inner(text)")
-        .eq("messages.conversation_id", conversationId)
-        .eq("messages.sender_type", "client")
-        .order("referral_received_at", { ascending: false })
-        .order("id", { ascending: false })
-        .returns<TunnelReferral[]>();
+    // Filter messages first so the lookup can use the conversation_id and message_id indexes.
+    const { data: referralMessages, error: referralError } = await supabase.from("messages")
+        .select("text,attribution:conversation_ad_attributions!conversation_ad_attributions_message_id_fkey!inner(id,referral_received_at,campaign_name,ad_set_name,ad_name,referral_ad_title)")
+        .eq("conversation_id", conversationId)
+        .eq("sender_type", "client")
+        .returns<ReferralMessage[]>();
     if (referralError) throw referralError;
 
-    const tracked = inferTunnelFromReferrals(referrals ?? []);
+    const referrals = (referralMessages ?? []).flatMap(({ attribution, text }) =>
+        (Array.isArray(attribution) ? attribution : attribution ? [attribution] : []).map(
+            (row) => ({ ...row, messages: { text } }),
+        ),
+    ).sort((left, right) => {
+        const a = left.referral_received_at ?? "\uffff";
+        const b = right.referral_received_at ?? "\uffff";
+        if (a !== b) return a > b ? -1 : 1;
+        return right.id.localeCompare(left.id);
+    });
+    const tracked = inferTunnelFromReferrals(referrals);
     const utmTunnel = client_id ? await loadUtmTunnel(client_id,
         conversation.last_message_at ?? conversation.ended_at ?? conversation.started_at) : null;
     if (!analysis) {

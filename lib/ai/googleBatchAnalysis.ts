@@ -30,6 +30,8 @@ const INPUT_PREFIX = "engravida/analysis/input";
 const OUTPUT_PREFIX = "engravida/analysis/output";
 const PROCESSED_PREFIX = "engravida/analysis/processed";
 const COLLECTION_LEASE_MS = 10 * 60_000; // Longer than the 300s API function limit.
+const COLLECTION_BUDGET_MS = 210_000; // Leave time for one slow record and checkpoint I/O.
+const COLLECTION_CHECKPOINT_INTERVAL = 20;
 const PAGE_SIZE = 1_000;
 const MIN_RECORDS_PER_JOB = 100;
 const MAX_RECORDS_PER_JOB = 100_000;
@@ -53,12 +55,6 @@ type BatchJobSummary = {
         message?: string;
     };
     createTime?: string;
-    updateTime?: string;
-    completionStats?: {
-        successfulCount?: string | number;
-        failedCount?: string | number;
-        incompleteCount?: string | number;
-    };
     inputConfig?: {
         gcsSource?: { uris?: string[] };
     };
@@ -103,248 +99,91 @@ export async function runGoogleBatchAnalysis({
     platform?: AnalysisPlatform;
     beforeSubmit?: (conversationIds: string[]) => Promise<unknown>;
 } = {}) {
-    const jobs = await listOurJobs();
-    const collected = await collectFinishedJobs(jobs);
-    const activeJobs = jobs
-        .filter((job) => !isTerminalJob(job.state))
-        .map(summarizeJob);
-
-    if (!batchEnabled()) {
-        return {
-            provider: "google-vertex-batch",
-            model: MODEL_ID,
-            platform,
-            collected,
-            active_jobs: activeJobs,
-            origin_map_attribution: null,
-            submitted: {
-                submitted: false,
-                records: 0,
-                reason: "disabled_by_environment",
-            },
-        };
-    }
-
-    const submitted = await submitPendingBatch(
-        Math.min(normalizeRequestedLimit(limit), configuredMaxRecords()),
-        platform,
-        beforeSubmit,
-    );
-    const originMapAttribution =
-        "origin_map_attribution" in submitted
-            ? submitted.origin_map_attribution
-            : null;
+    const submitted = batchEnabled()
+        ? await submitPendingBatch(
+              Math.min(normalizeRequestedLimit(limit), configuredMaxRecords()),
+              platform,
+              beforeSubmit,
+          )
+        : { submitted: false, records: 0, reason: "disabled_by_environment" };
 
     return {
         provider: "google-vertex-batch",
         model: MODEL_ID,
         platform,
-        collected,
-        active_jobs: activeJobs,
-        origin_map_attribution: originMapAttribution,
+        origin_map_attribution:
+            "origin_map_attribution" in submitted ? submitted.origin_map_attribution : null,
         submitted,
     };
 }
 
-async function collectFinishedJobs(jobs: BatchJobSummary[]) {
-    const finished = jobs.filter((job) => isTerminalJob(job.state));
+type BatchResultOwner = {
+    createdAt: number;
+    recoveredClaim: string;
+    failurePrefix: string;
+};
 
+type CollectionProgress = {
+    outputOffsets: Record<string, number>; // -1 means the entire object is imported.
+    seenRecordIds: string[];
+    restoreOffset: number;
+    counts: {
+        succeeded: number;
+        failed: number;
+        ineligible: number;
+        retry_scheduled: number;
+        retry_exhausted: number;
+        already_completed: number;
+        retry_limit_skipped: number;
+        state_conflicts: number;
+    };
+};
+
+function emptyCollectionProgress(): CollectionProgress {
+    return {
+        outputOffsets: {},
+        seenRecordIds: [],
+        restoreOffset: 0,
+        counts: {
+            succeeded: 0,
+            failed: 0,
+            ineligible: 0,
+            retry_scheduled: 0,
+            retry_exhausted: 0,
+            already_completed: 0,
+            retry_limit_skipped: 0,
+            state_conflicts: 0,
+        },
+    };
+}
+
+export async function collectGoogleBatchAnalysis() {
+    const deadline = Date.now() + COLLECTION_BUDGET_MS;
+    const jobs = await listOurJobs();
+    const finished = jobs.filter((job) => isTerminalJob(job.state)).reverse();
     const results: Array<Record<string, unknown>> = [];
+    if (!finished.length) return results;
 
+    const markers = new Set(await listGcsObjects(PROCESSED_PREFIX + "/"));
     for (const job of finished) {
+        if (Date.now() >= deadline) break;
         const jobId = job.name.split("/").at(-1) ?? job.displayName;
         const markerKey = `${PROCESSED_PREFIX}/${jobId}.json`;
-        if (await gcsExists(markerKey)) continue;
+        if (markers.has(markerKey)) continue;
+
         const lease = await acquireBatchCollectionLease(jobId);
         if (!lease) continue;
 
         try {
-            // A previous collector may have completed just before this claim.
+            // The listing can precede a different collector's completed write.
             if (await gcsExists(markerKey)) continue;
-
-
-            if (
-                [
-                    "JOB_STATE_FAILED",
-                    "JOB_STATE_CANCELLED",
-                    "JOB_STATE_EXPIRED",
-                    "JOB_STATE_PAUSED",
-                ].includes(job.state)
-            ) {
-                const restored = await restoreJobRecords(
-                    job,
-                    job.error?.message ?? job.state,
-                );
-                await putGcsJson(markerKey, {
-                    job_name: job.name,
-                    status: job.state,
-                    restored,
-                    processed_at: new Date().toISOString(),
-                });
-                await cleanupJobObjects(job);
-                results.push({
-                    job_name: job.displayName,
-                    status: job.state,
-                    restored,
-                });
-                continue;
-            }
-
-            const outputUri =
-                job.outputInfo?.gcsOutputDirectory ??
-                job.outputConfig?.gcsDestination?.outputUriPrefix;
-            if (!outputUri) {
-                results.push({
-                    job_name: job.displayName,
-                    status: job.state,
-                    error: "Batch job has no Cloud Storage output URI",
-                });
-                continue;
-            }
-
-            const { bucket, key: outputPrefix } = parseGcsUri(outputUri);
-            ensureConfiguredBucket(bucket);
-            const allOutputKeys = await listGcsObjects(outputPrefix);
-            const outputKeys = allOutputKeys.filter(isBatchOutputObject);
-            if (outputKeys.length === 0) {
-                results.push({
-                    job_name: job.displayName,
-                    status: job.state,
-                    error: "Completed job output is not visible in Cloud Storage yet",
-                });
-                continue;
-            }
-
-            let succeeded = 0;
-            let failed = 0;
-            let ineligible = 0;
-            let retryScheduled = 0;
-            let retryExhausted = 0;
-            let alreadyCompleted = 0;
-            let retryLimitSkipped = 0;
-            let stateConflicts = 0;
-            const seenRecordIds = new Set<string>();
-            const expectedRecordIds = await getJobRecordIds(job);
-
-            const countFailure = (outcome: FailureRecordingOutcome) => {
-                if (outcome.kind === "retry_scheduled") {
-                    failed += 1;
-                    retryScheduled += 1;
-                    return;
-                }
-                if (outcome.kind === "retry_exhausted") {
-                    failed += 1;
-                    retryExhausted += 1;
-                    return;
-                }
-                if (outcome.kind === "already_completed") {
-                    alreadyCompleted += 1;
-                    return;
-                }
-                if (outcome.kind === "retry_limit_reached") {
-                    retryLimitSkipped += 1;
-                    return;
-                }
-                stateConflicts += 1;
-            };
-
-            for (const key of outputKeys) {
-                const text = await getGcsText(key);
-                for (const rawLine of text.split(/\r?\n/)) {
-                    const line = rawLine.trim();
-                    if (!line) continue;
-
-                    let conversationId: string | null = null;
-                    try {
-                        const record = JSON.parse(line) as BatchOutputLine;
-                        const content = extractBatchContent(record);
-                        conversationId = getBatchRecordId(record, content);
-                        if (!conversationId) {
-                            throw new Error(
-                                "Missing conversation ID in Google batch output",
-                            );
-                        }
-                        if (!expectedRecordIds.has(conversationId)) {
-                            throw new Error(
-                                `Google batch returned unexpected conversation ID ${conversationId}`,
-                            );
-                        }
-                        seenRecordIds.add(conversationId);
-
-                        const recordError = getBatchRecordError(record);
-                        if (recordError) {
-                            countFailure(
-                                await recordConversationAnalysisFailure(
-                                    conversationId,
-                                    `Google batch record failed: ${recordError}`,
-                                ),
-                            );
-                            continue;
-                        }
-
-                        if (!content) {
-                            throw new Error(
-                                "Google batch record returned no message content",
-                            );
-                        }
-
-                        const result = await persistCompletedAnalysis(conversationId, content);
-                        if (result === "saved") succeeded += 1;
-                        else if (result === "ineligible") ineligible += 1;
-                        else if (result === "already_completed") alreadyCompleted += 1;
-                        else if (result === "retry_limit_reached") retryLimitSkipped += 1;
-                        else stateConflicts += 1;
-                    } catch (error) {
-                        if (conversationId) {
-                            countFailure(
-                                await recordConversationAnalysisFailure(
-                                    conversationId,
-                                    `Failed to import Google batch result: ${formatError(error)}`,
-                                ),
-                            );
-                        } else {
-                            failed += 1;
-                        }
-                        console.error("[google-batch] failed to import output record", {
-                            job_name: job.displayName,
-                            output_key: key,
-                            conversation_id: conversationId,
-                            error: formatError(error),
-                        });
-                    }
-                }
-            }
-
-            const missing = await restoreMissingJobRecords(
-                job,
-                seenRecordIds,
-                `Google batch job ${job.state} did not return an output record`,
-            );
-            failed += missing;
-
-            const summary = {
-                status: job.state,
-                succeeded,
-                failed,
-                ineligible,
-                retry_scheduled: retryScheduled,
-                retry_exhausted: retryExhausted,
-                already_completed: alreadyCompleted,
-                retry_limit_skipped: retryLimitSkipped,
-                state_conflicts: stateConflicts,
-                missing_restored: missing,
-            };
-
-            await putGcsJson(markerKey, {
-                job_name: job.name,
-                ...summary,
-                processed_at: new Date().toISOString(),
-            });
-            await cleanupJobObjects(job, allOutputKeys);
-            results.push({
+            results.push(await collectJob(job, jobId, markerKey, deadline));
+        } catch (error) {
+            console.error("[google-batch] collector failed", {
                 job_name: job.displayName,
-                ...summary,
+                error: formatError(error),
             });
+            results.push({ job_name: job.displayName, error: formatError(error) });
         } finally {
             try {
                 await releaseBatchCollectionLease(lease);
@@ -358,6 +197,170 @@ async function collectFinishedJobs(jobs: BatchJobSummary[]) {
     }
 
     return results;
+}
+
+async function collectJob(
+    job: BatchJobSummary,
+    jobId: string,
+    markerKey: string,
+    deadline: number,
+) {
+    const progressKey = `${PROCESSED_PREFIX}/collector-progress/${jobId}.json`;
+    const progressUrl = new URL(gcsObjectUrl(progressKey));
+    progressUrl.searchParams.set("alt", "media");
+    const progressResponse = await googleFetch(progressUrl);
+    const progress = progressResponse.status === 404
+        ? emptyCollectionProgress()
+        : await readJsonResponse<CollectionProgress>(progressResponse, "read batch collection progress");
+    const expectedIds = await getJobRecordIds(job);
+    const seenIds = new Set(progress.seenRecordIds);
+    const owner: BatchResultOwner = {
+        createdAt: Date.parse(job.createTime ?? ""),
+        recoveredClaim: `Google batch ${jobId}: recovered claim`,
+        failurePrefix: `Google batch ${jobId}: `,
+    };
+    const saveProgress = () => putGcsJson(progressKey, {
+        ...progress,
+        seenRecordIds: [...seenIds],
+    });
+    const pause = async () => {
+        await saveProgress();
+        return {
+            job_name: job.displayName,
+            status: job.state,
+            checkpointed: true,
+            ...progress.counts,
+        };
+    };
+
+    const importOutput =
+        job.state === "JOB_STATE_SUCCEEDED" || job.state === "JOB_STATE_PARTIALLY_SUCCEEDED";
+    let allOutputKeys: string[] = [];
+    if (importOutput) {
+        const outputUri =
+            job.outputInfo?.gcsOutputDirectory ??
+            job.outputConfig?.gcsDestination?.outputUriPrefix;
+        if (!outputUri) {
+            return { job_name: job.displayName, error: "Batch job has no Cloud Storage output URI" };
+        }
+
+        const { bucket, key: outputPrefix } = parseGcsUri(outputUri);
+        ensureConfiguredBucket(bucket);
+        allOutputKeys = await listGcsObjects(outputPrefix);
+        const outputKeys = allOutputKeys.filter(isBatchOutputObject).sort();
+        if (outputKeys.length === 0) {
+            return { job_name: job.displayName, error: "Completed job output is not visible in Cloud Storage yet" };
+        }
+
+        for (const key of outputKeys) {
+            const offset = progress.outputOffsets[key] ?? 0;
+            if (offset === -1) continue;
+            if (Date.now() >= deadline) return pause();
+            const lines = (await getGcsText(key)).split(/\r?\n/);
+            for (let index = offset; index < lines.length; index++) {
+                if (Date.now() >= deadline) return pause();
+                const line = lines[index].trim();
+                if (line) await importBatchRecord(line, expectedIds, seenIds, owner, progress.counts, job, key);
+                progress.outputOffsets[key] = index + 1;
+                if ((index + 1) % COLLECTION_CHECKPOINT_INTERVAL === 0) await saveProgress();
+            }
+            progress.outputOffsets[key] = -1;
+            await saveProgress();
+        }
+    }
+
+    const missingIds = [...expectedIds].filter((id) => !seenIds.has(id));
+    const restoreReason = importOutput
+        ? `Google batch job ${job.state} did not return an output record`
+        : `Google batch job ${job.state}: ${job.error?.message ?? job.state}`;
+    for (let index = progress.restoreOffset; index < missingIds.length; index++) {
+        if (Date.now() >= deadline) return pause();
+        await restoreConversation(missingIds[index], restoreReason, owner);
+        progress.restoreOffset = index + 1;
+        if ((index + 1) % COLLECTION_CHECKPOINT_INTERVAL === 0) await saveProgress();
+    }
+    await saveProgress();
+
+    const summary = importOutput
+        ? {
+              ...progress.counts,
+              failed: progress.counts.failed + progress.restoreOffset,
+              missing_restored: progress.restoreOffset,
+          }
+        : { restored: progress.restoreOffset };
+    await putGcsJson(markerKey, {
+        job_name: job.name,
+        status: job.state,
+        ...summary,
+        processed_at: new Date().toISOString(),
+    });
+
+    await cleanupJobObjects(job, allOutputKeys);
+    await deleteGcsObject(progressKey).catch((error) => {
+        console.warn("[google-batch] failed to clean collection checkpoint", {
+            job_name: job.displayName,
+            error: formatError(error),
+        });
+    });
+    return { job_name: job.displayName, status: job.state, ...summary };
+}
+
+async function importBatchRecord(
+    line: string,
+    expectedIds: Set<string>,
+    seenIds: Set<string>,
+    owner: BatchResultOwner,
+    counts: CollectionProgress["counts"],
+    job: BatchJobSummary,
+    key: string,
+) {
+    let conversationId: string | null = null;
+    let reason: string | null = null;
+    try {
+        const record = JSON.parse(line) as BatchOutputLine;
+        const content = extractBatchContent(record);
+        const id = getBatchRecordId(record, content);
+        if (!id) throw new Error("Missing conversation ID in Google batch output");
+        if (!expectedIds.has(id)) throw new Error(`Google batch returned unexpected conversation ID ${id}`);
+        if (seenIds.has(id)) return;
+        conversationId = id;
+
+        const recordError = getBatchRecordError(record);
+        if (recordError) {
+            reason = `Google batch record failed: ${recordError}`;
+        } else {
+            if (!content) throw new Error("Google batch record returned no message content");
+            const result = await persistCompletedAnalysis(conversationId, content, owner);
+            if (result === "saved") counts.succeeded += 1;
+            else if (result === "ineligible") counts.ineligible += 1;
+            else if (result === "already_completed") counts.already_completed += 1;
+            else if (result === "retry_limit_reached") counts.retry_limit_skipped += 1;
+            else counts.state_conflicts += 1;
+        }
+    } catch (error) {
+        reason = `Failed to import Google batch result: ${formatError(error)}`;
+        console.error("[google-batch] failed to import output record", {
+            job_name: job.displayName,
+            output_key: key,
+            conversation_id: conversationId,
+            error: formatError(error),
+        });
+    }
+
+    if (!conversationId) {
+        counts.failed += 1;
+        return;
+    }
+    if (reason) {
+        const outcome = await recordConversationAnalysisFailure(conversationId, reason, owner);
+        if (outcome.kind === "retry_scheduled" || outcome.kind === "retry_exhausted") {
+            counts.failed += 1;
+            counts[outcome.kind] += 1;
+        } else if (outcome.kind === "already_completed") counts.already_completed += 1;
+        else if (outcome.kind === "retry_limit_reached") counts.retry_limit_skipped += 1;
+        else counts.state_conflicts += 1;
+    }
+    seenIds.add(conversationId);
 }
 
 async function submitPendingBatch(
@@ -545,6 +548,7 @@ ${TUNNEL_ATTRIBUTION_PROMPT}`;
 async function persistCompletedAnalysis(
     conversationId: string,
     rawContent: string,
+    owner: BatchResultOwner,
 ): Promise<
     | "saved"
     | "ineligible"
@@ -552,7 +556,7 @@ async function persistCompletedAnalysis(
     | "retry_limit_reached"
     | "state_conflict"
 > {
-    const readiness = await ensureConversationReadyForBatchResult(conversationId);
+    const readiness = await ensureConversationReadyForBatchResult(conversationId, owner);
     if (readiness.kind !== "ready") return readiness.kind;
 
     const conversation = await getConversation(conversationId);
@@ -623,6 +627,7 @@ async function persistCompletedAnalysis(
         analysis.started_at,
         analysis.ended_at,
         String(normalizedMessages.at(-1)?.text ?? ""),
+        owner,
     );
     if (completion !== "saved") return completion;
 
@@ -753,6 +758,9 @@ async function claimConversation(conversationId: string) {
 
 type ConversationAnalysisState = {
     analysis_status: string;
+    analysis_claimed_at: string | null;
+    analysis_failed_at: string | null;
+    analysis_error: string | null;
     analysis_failure_count: number;
     conversation_analysis_id: string | null;
 };
@@ -776,6 +784,7 @@ async function completeConversation(
     startedAt: string,
     endedAt: string,
     lastText: string,
+    owner: BatchResultOwner,
 ): Promise<"saved" | "already_completed" | "retry_limit_reached" | "state_conflict"> {
     const complete = async () => {
         const result = await supabase.rpc("complete_conversation_analysis", {
@@ -796,7 +805,7 @@ async function completeConversation(
     // A previous migration temporarily released old batch claims. If an old,
     // still-valid output reaches a pending conversation, reclaim it once and
     // complete normally. This does not bypass the retry limit.
-    const readiness = await ensureConversationReadyForBatchResult(conversationId);
+    const readiness = await ensureConversationReadyForBatchResult(conversationId, owner);
     if (readiness.kind !== "ready") return readiness.kind;
     if (await complete()) return "saved";
 
@@ -806,39 +815,61 @@ async function completeConversation(
     return "state_conflict";
 }
 
+function belongsToNewerBatch(state: ConversationAnalysisState, owner: BatchResultOwner) {
+    if (state.analysis_error === owner.recoveredClaim) return false;
+    return Date.parse(state.analysis_claimed_at ?? "") > owner.createdAt ||
+        Date.parse(state.analysis_failed_at ?? "") > owner.createdAt;
+}
+
 async function ensureConversationReadyForBatchResult(
     conversationId: string,
+    owner: BatchResultOwner,
 ): Promise<BatchResultReadiness> {
     let current = await getConversationAnalysisState(conversationId);
     if (!current) throw new Error(`Conversation not found: ${conversationId}`);
 
     if (isCompletedState(current)) return { kind: "already_completed" };
-    if (current.analysis_status === "processing") return { kind: "ready" };
     if (hasReachedRetryLimit(current)) return { kind: "retry_limit_reached" };
+    if (belongsToNewerBatch(current, owner) || current.analysis_error?.startsWith(owner.failurePrefix)) {
+        return { kind: "state_conflict" };
+    }
+    if (current.analysis_status === "processing") return { kind: "ready" };
 
     if (current.analysis_status === "pending") {
-        if (await claimConversation(conversationId)) return { kind: "ready" };
+        // Legacy releases can leave a valid result pending. Record which job
+        // reclaimed it so that a resumed collector can recognize its own claim.
+        const claimed = await supabase.from("conversations").update({
+            analysis_status: "processing",
+            analysis_claimed_at: new Date().toISOString(),
+            analysis_failed_at: null,
+            analysis_error: owner.recoveredClaim,
+        })
+            .eq("id", conversationId)
+            .is("conversation_analysis_id", null)
+            .eq("analysis_status", "pending")
+            .eq("analysis_failure_count", current.analysis_failure_count)
+            .lt("analysis_failure_count", MAX_ANALYSIS_FAILURES)
+            .select("id")
+            .maybeSingle();
+        if (claimed.error) throw new Error(`Failed to reclaim batch result: ${claimed.error.message}`);
+        if (claimed.data) return { kind: "ready" };
 
         current = await getConversationAnalysisState(conversationId);
         if (!current) throw new Error(`Conversation not found: ${conversationId}`);
         if (isCompletedState(current)) return { kind: "already_completed" };
-        if (current.analysis_status === "processing") return { kind: "ready" };
         if (hasReachedRetryLimit(current)) return { kind: "retry_limit_reached" };
+        if (current.analysis_status === "processing" && !belongsToNewerBatch(current, owner)) return { kind: "ready" };
     }
 
-    console.warn("[google-batch] output could not acquire conversation state", {
-        conversation_id: conversationId,
-        analysis_status: current.analysis_status,
-        analysis_failure_count: current.analysis_failure_count,
-    });
     return { kind: "state_conflict" };
 }
 
 async function recordConversationAnalysisFailure(
     conversationId: string,
     reason: string,
+    owner: BatchResultOwner,
 ): Promise<FailureRecordingOutcome> {
-    const readiness = await ensureConversationReadyForBatchResult(conversationId);
+    const readiness = await ensureConversationReadyForBatchResult(conversationId, owner);
     if (readiness.kind === "already_completed") {
         return { kind: "already_completed" };
     }
@@ -859,7 +890,7 @@ async function recordConversationAnalysisFailure(
 
     const result = await supabase.rpc("record_conversation_analysis_failure", {
         p_conversation_id: conversationId,
-        p_error: reason,
+        p_error: owner.failurePrefix + reason,
         p_max_failures: MAX_ANALYSIS_FAILURES,
     });
 
@@ -900,7 +931,7 @@ async function getConversationAnalysisState(
 ): Promise<ConversationAnalysisState | null> {
     const result = await supabase
         .from("conversations")
-        .select("analysis_status,analysis_failure_count,conversation_analysis_id")
+        .select("analysis_status,analysis_failure_count,conversation_analysis_id,analysis_claimed_at,analysis_failed_at,analysis_error")
         .eq("id", conversationId)
         .maybeSingle();
 
@@ -913,6 +944,9 @@ async function getConversationAnalysisState(
 
     return {
         analysis_status: String(result.data.analysis_status ?? ""),
+        analysis_claimed_at: result.data.analysis_claimed_at,
+        analysis_failed_at: result.data.analysis_failed_at,
+        analysis_error: result.data.analysis_error,
         analysis_failure_count: Number(result.data.analysis_failure_count ?? 0),
         conversation_analysis_id: result.data.conversation_analysis_id
             ? String(result.data.conversation_analysis_id)
@@ -935,8 +969,15 @@ function hasReachedRetryLimit(state: ConversationAnalysisState | null) {
     );
 }
 
-async function restoreConversation(conversationId: string, reason: string) {
-    const result = await supabase
+async function restoreConversation(
+    conversationId: string,
+    reason: string,
+    owner?: BatchResultOwner,
+) {
+    const current = owner ? await getConversationAnalysisState(conversationId) : null;
+    if (owner && (!current || current.analysis_status !== "processing" || belongsToNewerBatch(current, owner))) return;
+
+    let query = supabase
         .from("conversations")
         .update({
             analysis_status: "pending",
@@ -949,7 +990,14 @@ async function restoreConversation(conversationId: string, reason: string) {
         .is("conversation_analysis_id", null)
         .eq("analysis_status", "processing")
         .lt("analysis_failure_count", MAX_ANALYSIS_FAILURES);
+    if (current) {
+        query = current.analysis_claimed_at
+            ? query.eq("analysis_claimed_at", current.analysis_claimed_at)
+            : query.is("analysis_claimed_at", null);
+    }
+    const result = await query;
     if (result.error) {
+        if (owner) throw new Error(`Failed to restore conversation: ${result.error.message}`);
         console.error("[google-batch] failed to restore conversation", {
             conversation_id: conversationId,
             error: result.error.message,
@@ -975,32 +1023,6 @@ async function markConversationIneligible(conversationId: string, reason: string
     }
 }
 
-async function restoreMissingJobRecords(
-    job: BatchJobSummary,
-    seenRecordIds: Set<string>,
-    reason: string,
-) {
-    let restored = 0;
-    for (const recordId of await getJobRecordIds(job)) {
-        if (seenRecordIds.has(recordId)) continue;
-        await restoreConversation(recordId, reason);
-        restored += 1;
-    }
-    return restored;
-}
-
-async function restoreJobRecords(job: BatchJobSummary, reason: string) {
-    let restored = 0;
-    for (const recordId of await getJobRecordIds(job)) {
-        await restoreConversation(
-            recordId,
-            `Google batch job ${job.state}: ${reason}`,
-        );
-        restored += 1;
-    }
-    return restored;
-}
-
 async function getJobRecordIds(job: BatchJobSummary) {
     const inputUri = job.inputConfig?.gcsSource?.uris?.[0];
     if (!inputUri) return new Set<string>();
@@ -1012,7 +1034,7 @@ async function getJobRecordIds(job: BatchJobSummary) {
         : (await listGcsObjects(key)).filter((item) => item.endsWith(".jsonl"));
 
     const recordIds = new Set<string>();
-    for (const inputKey of keys) {
+    for (const inputKey of keys.sort()) {
         const text = await getGcsText(inputKey);
         for (const rawLine of text.split(/\r?\n/)) {
             if (!rawLine.trim()) continue;
@@ -1401,41 +1423,6 @@ function isTerminalJob(state: string) {
         "JOB_STATE_EXPIRED",
         "JOB_STATE_PAUSED",
     ].includes(state);
-}
-
-function summarizeJob(job: BatchJobSummary) {
-    const succeeded = numericCount(job.completionStats?.successfulCount);
-    const failed = numericCount(job.completionStats?.failedCount);
-    const incomplete = numericCount(job.completionStats?.incompleteCount);
-    const knownTotal = [succeeded, failed, incomplete].filter(
-        (value): value is number => value !== null,
-    );
-
-    return {
-        job_name: job.displayName,
-        job_resource: job.name,
-        status: job.state,
-        message: job.error?.message ?? null,
-        submitted_at: job.createTime ?? null,
-        last_modified_at: job.updateTime ?? null,
-        total_records:
-            knownTotal.length > 0
-                ? knownTotal.reduce((sum, value) => sum + value, 0)
-                : null,
-        processed_records:
-            succeeded !== null || failed !== null
-                ? (succeeded ?? 0) + (failed ?? 0)
-                : null,
-        succeeded_records: succeeded,
-        failed_records: failed,
-        incomplete_records: incomplete,
-    };
-}
-
-function numericCount(value: string | number | undefined) {
-    if (value === undefined) return null;
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : null;
 }
 
 async function createBatchPredictionJob({
@@ -1846,6 +1833,10 @@ async function readJsonResponse<T>(response: Response, operation: string): Promi
 }
 
 function formatError(error: unknown) {
+    const details = asRecord(error);
+    if (typeof details?.message === "string") {
+        return typeof details.code === "string" ? `[${details.code}] ${details.message}` : details.message;
+    }
     return error instanceof Error ? error.message : String(error);
 }
 

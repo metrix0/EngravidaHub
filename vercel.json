@@ -77,6 +77,10 @@
       "schedule": "0 3,9,15,21 * * *"
     },
     {
+      "path": "/api/analyze?action=collect",
+      "schedule": "3-58/5 * * * *"
+    },
+    {
       "path": "/api/analyze?inactivity_hours=16&limit=100&platform=messenger",
       "schedule": "0 3 * * *"
     },
